@@ -68,6 +68,41 @@ def _step_evidence(step, process_name):
     return out
 
 
+# Re-review after QA (graph: qa_review -> mfg_investigate -> cause_recheck -> qa_review). Chosen on 2026-07~09, checked
+# on 2026-10~: cause@1 78.2% -> 83.3% (results/20261127_qa_recheck_v6.md).
+RECHECK_NEIGHBOR = 0.5      # x (same-symptom returns on neighbouring lots of this candidate / most among candidates)
+RECHECK_PRODUCTION = 0.1    # QA found this lot's own production record for the candidate
+
+
+def recheck(candidates, neighbors, checks):
+    """Re-rank after QA's review and the manufacturing agent's extra investigation. Returns True if the order changed.
+
+    New score = (score + 0.5 x neighbour share + 0.1 x production record) / 1.6, so it stays in 0~1. Each candidate with
+    neighbouring returns gets a NEIGHBOR_RETURNS evidence line.
+    """
+    if len(candidates) < 2:
+        return False
+    before = [c["cause_code"] for c in candidates]
+    most = max((neighbors.get(c["cause_code"], {}).get("count", 0) for c in candidates), default=0) or 1
+    production = {k["cause_code"]: any(s.startswith("생산 기록") for s in k["satisfied"]) for k in checks}
+    for c in candidates:
+        n = neighbors.get(c["cause_code"], {"count": 0})
+        raw = c["score"] + RECHECK_NEIGHBOR * n["count"] / most + RECHECK_PRODUCTION * production.get(c["cause_code"], False)
+        c["_recheck"] = raw
+        c["score"] = round(raw / (1 + RECHECK_NEIGHBOR + RECHECK_PRODUCTION), 2)
+        if n["count"]:
+            c["evidence"].append({"type": "NEIGHBOR_RETURNS",
+                                  "summary": f"{n['where']} 인접 Lot에서 같은 증상 반품 {n['count']}건 "
+                                             f"(최근 {', '.join(n['rma_ids'])})",
+                                  "ref_table": "rma_claim", "ref_id": n["rma_ids"][0], "occurred_at": None})
+    order = sorted(range(len(candidates)), key=lambda i: (-candidates[i]["_recheck"], i))
+    candidates[:] = [candidates[i] for i in order]
+    for rank, c in enumerate(candidates, 1):
+        c["rank"] = rank
+        c.pop("_recheck", None)
+    return [c["cause_code"] for c in candidates] != before
+
+
 @traceable(name="rank_causes", run_type="tool", process_inputs=_hide)
 def rank_causes(masters, store, claim, lot_trace, top_k=3, ranker=...):
     """Ranked cause candidates with evidence and a template explanation. [] when no past case has this label.

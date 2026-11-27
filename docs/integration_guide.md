@@ -60,7 +60,7 @@ AI 서버(FastAPI)는 `rma_agent`의 아래 함수만 부른다. 에이전트 �
 - **동기 함수다.** 요청 스레드에서 기다리지 말고 작업으로 돌린다(스레드 풀 또는 BackgroundTasks). 여러 건을 동시에 돌려도 된다(DB는 읽기 전용, 연결은 스레드 공유 가능).
 - **처음 호출 때 한 번** DB·사례 저장소를 불러온다(약 0.3초). 서비스 시작 때 `refresh_cases()`를 한 번 불러 두면 첫 요청이 빠르다.
 - **`as_of`를 생략하면** 그 접수의 분석 시작 시각(QA 접수 판정·분류가 끝난 시각)을 쓴다. 응답의 `as_of`에 실제 쓴 값이 들어 있다.
-- **진행률:** `on_progress(agent, steps_done, steps_total)`가 단계마다 불린다. 3-3 `RUNNING` 응답의 `progress`에 그대로 넣는다. `agent`는 `ORCHESTRATOR`, `QA`, `MANUFACTURING`, `CAUSE_ANALYSIS`, `CS`.
+- **진행률:** `on_progress(agent, steps_done, steps_total)`가 단계마다 불린다. `steps_total`은 10(QA 재검토 루프 포함), 루프가 없으면 7에서 끝난다. 3-3 `RUNNING` 응답의 `progress`에 그대로 넣는다. `agent`는 `ORCHESTRATOR`, `QA`, `MANUFACTURING`, `CAUSE_ANALYSIS`, `CS`.
 - **상태:** 반환 dict의 `status`는 `SUCCEEDED` 또는 `PARTIAL`(LLM 장애, 순위·근거는 정상)이다. 예외가 나면 `FAILED`로 기록한다.
 - **시간 제한:** 명세는 B안 30초다. 넘으면 FastAPI가 `ANALYSIS_TIMEOUT`(504)으로 처리한다.
 

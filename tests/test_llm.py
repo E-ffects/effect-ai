@@ -31,7 +31,10 @@ def test_sentences_from_llm(llm_on):
     assert result["drafts"]["customer_reply"] == "LLM 회신 초안"
     process = result["drafts"]["improvement"]["process"][0]
     assert process["action"] == "LLM 공정 개선안" and process["standard_action"] != process["action"]
-    assert [s["llm_used"] for s in out["trace"]] == [False, False, False, True, True, True, True]
+    used = {(s["agent"], s["step"]): s["llm_used"] for s in out["trace"]}
+    assert [s["llm_used"] for s in out["trace"]][:6] == [False, False, False, True, False, False]  # QA asks, no note yet
+    assert [s["llm_used"] for s in out["trace"]][7:] == [True, True, True]  # final QA note, improvement, reply
+    assert used[("CAUSE_ANALYSIS", 7)] == ("1순위 유지" not in out["trace"][6]["action"] or "하위" in out["trace"][6]["action"])
 
 
 def test_invented_number_rejected(llm_on):

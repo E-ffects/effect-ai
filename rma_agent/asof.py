@@ -348,6 +348,20 @@ class AsOfStore:
                 out[r["lot_id"]] += 1
         return dict(out)
 
+    def lot_returns(self, lot_ids):
+        """Returns on these lots opened and labelled (intake symptom) by as_of, the analysed return excluded.
+
+        Unconfirmed returns count: the question is whether neighbouring lots came back with the same symptom, which is
+        known at intake, long before a cause is approved."""
+        ids = sorted(set(lot_ids))
+        if not ids:
+            return []
+        rows = self._rows(f"""select i.lot_id, r.rma_id, r.opened_at, s.intake_label, s.created_at
+                              from rma_item i join rma_claim r using(rma_id) join symptom_assessment s using(rma_item_id)
+                              where i.lot_id in ({','.join('?' * len(ids))}) and r.opened_at<=? and s.created_at<=?""",
+                          (*ids, self.as_of, self.as_of), "created_at")
+        return [r for r in rows if r["rma_id"] != self.subject]
+
     def service_actions(self, rma_ids):
         """Customer service actions (replacement, credit, ...) decided by as_of for these returns."""
         ids = sorted(set(rma_ids) - {self.subject})

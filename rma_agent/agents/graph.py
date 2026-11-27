@@ -27,7 +27,7 @@ from ..errors import AsOfInvalid, ClaimNotFound, InvalidInput, ServiceUnavailabl
 
 PROMPT_VERSION = "agents-0.4"
 RULES_VERSION = "pcb-v6"
-STEPS_TOTAL = 7
+STEPS_TOTAL = 10   # 7 without the re-review loop (QA -> MANUFACTURING -> CAUSE_ANALYSIS -> QA adds 3)
 
 
 class AnalysisState(TypedDict, total=False):
@@ -48,6 +48,9 @@ class AnalysisState(TypedDict, total=False):
     improvement: dict
     customer_reply: str
     service_action: dict | None
+    recheck_requested: bool
+    rechecked: bool
+    neighbors: dict
     trace: Annotated[list, operator.add]
     warnings: Annotated[list, operator.add]
 
@@ -58,11 +61,12 @@ def _agent(order, agent):
     The node returns (update, action, tools) or (update, action, tools, llm_used)."""
     def wrap(fn):
         def node(state, config):
+            place = order(state) if callable(order) else order
             conf = config["configurable"]
             rt = conf["runtime"]
             started = time.perf_counter()
             update, action, tools, *used = fn(state, rt, rt.store(state["as_of"], state["rma_id"]), conf["llm"])
-            entry = {"order": order, "agent": agent, "action": action, "tools": tools, "llm_used": bool(used and used[0]),
+            entry = {"order": place, "agent": agent, "action": action, "tools": tools, "llm_used": bool(used and used[0]),
                      "elapsed_ms": round((time.perf_counter() - started) * 1000)}
             progress = conf.get("progress")
             if progress:
@@ -116,19 +120,60 @@ def cause_node(state, rt, store, outcome):
             ["past_cases", "similar_cases", "process_signals"], outcome.n_used > before)
 
 
-@_agent(5, "QA")
+def needs_recheck(state, review):
+    """QA asks for a re-review once: the leading candidate is not proven yet and there is something to compare it with."""
+    checks = review["candidate_checks"]
+    return (not state.get("rechecked") and len(state["candidates"]) > 1 and bool(state["lot_trace"].get("lot_id"))
+            and state["claim"].get("intake_label") not in cs.NOT_CLASSIFIED   # "same symptom" needs a known symptom
+            and checks[0]["evidence_status"] != "SUFFICIENT")
+
+
+@_agent(lambda s: 8 if s.get("rechecked") else 5, "QA")
 def qa_review(state, rt, store, outcome):
     review = qa.review(rt.masters, store, state["claim"], state["candidates"], state["triage"])
     recurrence = qa.recurrence_check(rt.masters, store, state["claim"], state["lot_trace"], state["candidates"], review)
+    if needs_recheck(state, review):
+        # The note is written after the re-review, on the final order (one LLM call, not two)
+        top = review["candidate_checks"][0]
+        missing = ", ".join(m.split(" (")[0] for m in top["missing"]) or "근거 일부"
+        return ({"qa_review": review, "recurrence": recurrence, "recheck_requested": True},
+                f"1순위 {state['candidates'][0]['cause_name']} 근거 {top['evidence_status']} ({missing} 부족) "
+                "→ 제조 에이전트에 후보별 추가 조사 요청", ["causal_requirements", "item_lab_tests"])
     before = outcome.n_used
     qa.note_with_llm(review, state["candidates"], outcome)
-    action = ("후보별 근거 검토" + (", 사람 승인 요청 (L3)" if review["needs_approval"] else ", QA 확인 대상")
+    action = (("재검토 결과 " if state.get("rechecked") else "") + "후보별 근거 검토"
+              + (", 사람 승인 요청 (L3)" if review["needs_approval"] else ", QA 확인 대상")
               + f", 재발 판정 {recurrence['status']}")
-    return ({"qa_review": review, "recurrence": recurrence}, action,
+    return ({"qa_review": review, "recurrence": recurrence, "recheck_requested": False}, action,
             ["causal_requirements", "item_lab_tests", "recurrence_check"], outcome.n_used > before)
 
 
 @_agent(6, "MANUFACTURING")
+def mfg_investigate(state, rt, store, outcome):
+    found = manufacturing.neighbor_returns(rt.masters, store, state["claim"], state["lot_trace"], state["candidates"])
+    names = {c["cause_code"]: c["cause_name"] for c in state["candidates"]}
+    summary = ", ".join(f"{names[k]} {v['count']}건" for k, v in found.items())
+    return ({"neighbors": found},
+            f"QA 요청 추가 조사: 후보별 공유 설비·자재 인접 Lot의 같은 증상 반품 ({summary})",
+            ["equipment_runs", "material_lot_users", "lot_returns"])
+
+
+@_agent(7, "CAUSE_ANALYSIS")
+def cause_recheck(state, rt, store, outcome):
+    candidates = [dict(c, evidence=list(c["evidence"])) for c in state["candidates"]]
+    first = candidates[0]["cause_name"]
+    changed = cause_analysis.recheck(candidates, state["neighbors"], state["qa_review"]["candidate_checks"])
+    before = outcome.n_used
+    if changed:  # explanations may refer to ranks: rewrite them for the new order
+        cause_analysis.explain_with_llm(candidates, state["claim"], state["classification"], outcome)
+    order = ", ".join(c["cause_code"] for c in candidates)
+    action = (f"재검토 순위: {order} (1순위 {first} → {candidates[0]['cause_name']})" if candidates[0]["cause_name"] != first
+              else f"재검토 순위: {order} (1순위 유지)" if not changed else f"재검토 순위: {order} (1순위 유지, 하위 순서 변경)")
+    return {"candidates": candidates, "rechecked": True}, action, ["neighbor_returns", "causal_requirements"], \
+        outcome.n_used > before
+
+
+@_agent(9, "MANUFACTURING")
 def mfg_improvement(state, rt, store, outcome):
     escape_list = manufacturing.escapes(rt.masters, store, state["claim"], state["lot_trace"], state["candidates"])
     lots, total = manufacturing.candidate_lots(rt.masters, store, state["claim"], state["lot_trace"], state["candidates"])
@@ -143,7 +188,7 @@ def mfg_improvement(state, rt, store, outcome):
             outcome.n_used > before)
 
 
-@_agent(7, "CS")
+@_agent(10, "CS")
 def cs_reply(state, rt, store, outcome):
     template = cs.reply_draft(rt.masters, state["claim"], state["classification"], state["candidates"], state["qa_review"])
     before = outcome.n_used
@@ -159,15 +204,19 @@ def cs_reply(state, rt, store, outcome):
 def build_graph():
     g = StateGraph(AnalysisState)
     for name, fn in (("orchestrator", orchestrator), ("qa_triage", qa_triage), ("mfg_trace", mfg_trace),
-                     ("cause_analysis", cause_node), ("qa_review", qa_review),
-                     ("mfg_improvement", mfg_improvement), ("cs_reply", cs_reply)):
+                     ("cause_analysis", cause_node), ("qa_review", qa_review), ("mfg_investigate", mfg_investigate),
+                     ("cause_recheck", cause_recheck), ("mfg_improvement", mfg_improvement), ("cs_reply", cs_reply)):
         g.add_node(name, fn)
     g.add_edge(START, "orchestrator")
     g.add_edge("orchestrator", "qa_triage")
     g.add_edge("orchestrator", "mfg_trace")
     g.add_edge(["qa_triage", "mfg_trace"], "cause_analysis")
     g.add_edge("cause_analysis", "qa_review")
-    g.add_edge("qa_review", "mfg_improvement")
+    # Re-review loop: QA -> manufacturing (extra investigation) -> cause analysis (re-rank) -> QA, at most once
+    g.add_conditional_edges("qa_review", lambda s: "recheck" if s.get("recheck_requested") else "done",
+                            {"recheck": "mfg_investigate", "done": "mfg_improvement"})
+    g.add_edge("mfg_investigate", "cause_recheck")
+    g.add_edge("cause_recheck", "qa_review")
     g.add_edge("mfg_improvement", "cs_reply")
     g.add_edge("cs_reply", END)
     return g.compile()
