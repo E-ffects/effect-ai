@@ -296,3 +296,30 @@ def test_no_existing_issue_without_a_qa_decision_in_scope():
     assert out["result"]["existing_issue"] is None
     assert not any(e["type"] == "PRIOR_QA_DECISION" for c in out["result"]["cause_candidates"] for e in c["evidence"])
 
+
+
+def test_reply_never_promises_to_hold_a_lot_we_cannot_identify():
+    """Consistency rule, whatever the case: stock of 'the same lot' is held only when the lot is in our records.
+    Otherwise the reply asks for the lot (or says the written lot was not found) before promising anything."""
+    from rma_agent.agents import cs
+    known = {"minor_code": "ELEC02", "minor_name": "쇼트"}
+    unknown = {"minor_code": "INSUFFICIENT_INFO", "minor_name": "정보 부족"}
+    review = {"candidate_checks": []}
+    base = {"customer_id": "S05", "reported_part_no": "PCB-SSD8H-E3"}
+    for classification in (known, unknown):
+        traced = cs.reply_draft(None, dict(base, lot_id="LT-01694", reported_lot_no="LT-01694"), classification, [], review)
+        missing = cs.reply_draft(None, dict(base, lot_id=None, reported_lot_no=None), classification, [], review)
+        not_found = cs.reply_draft(None, dict(base, lot_id=None, reported_lot_no="LT-09999"), classification, [], review)
+        assert "동일 Lot 재고는 출하 보류" in traced
+        assert "동일 Lot 재고" not in missing and "Lot 번호(또는 Date code)를 알려 주시면" in missing
+        assert "동일 Lot 재고" not in not_found and "LT-09999는 당사 출하 기록에서 확인되지 않습니다" in not_found
+    assert [cs.lot_status(c) for c in ({"lot_id": "LT-1"}, {"reported_lot_no": "LT-9"}, {})] == ["TRACED", "NOT_FOUND", "MISSING"]
+
+
+def test_no_recurrence_word_is_suggested_before_the_symptom_is_known():
+    """Consistency rule: with an unconfirmed symptom the leading cause is a guess, so the screen gets no pre-selected
+    recurrence word (not even 신규). RMA-07150: 정보 부족 intake, sporadic leading candidate."""
+    rc = run_analysis("RMA-07150")["result"]["recurrence_check"]
+    assert rc["status"] == "NOT_APPLICABLE" and rc["suggestion"] is None
+    assert "증상이 아직 확인되지 않아" in rc["reason"]
+    assert run_analysis("RMA-07208")["result"]["recurrence_check"]["suggestion"] == "신규"  # known symptom: unchanged

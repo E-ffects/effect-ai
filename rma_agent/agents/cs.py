@@ -47,14 +47,32 @@ def leaks(text, candidates):
     return [n for n in names if n and n not in ("MATERIAL", "NONE") and n in (text or "")]
 
 
+def lot_status(claim):
+    """Whether the returned lot is known: TRACED (in our records), NOT_FOUND (the customer wrote a lot we have no record
+    of) or MISSING (no lot given). Stock can be held only for a traced lot; otherwise ask for the lot first."""
+    if claim.get("lot_id"):
+        return "TRACED"
+    return "NOT_FOUND" if claim.get("reported_lot_no") else "MISSING"
+
+
+def _stock_line(claim, closing):
+    """The stock action sentence, then the closing promise. Never promises to hold a lot we cannot identify."""
+    status = lot_status(claim)
+    if status == "TRACED":
+        return f"동일 Lot 재고는 출하 보류 후 선별 여부를 검토하며, {closing}"
+    if status == "NOT_FOUND":
+        return (f"기재하신 Lot {josa(claim['reported_lot_no'], '은')} 당사 출하 기록에서 확인되지 않습니다. 라벨 사진이나 "
+                f"Date code를 알려 주시면 해당 Lot 재고를 출하 보류하고 선별 검토하겠습니다. {closing}")
+    return f"Lot 번호(또는 Date code)를 알려 주시면 해당 Lot 재고를 출하 보류하고 선별 검토하겠습니다. {closing}"
+
+
 @traceable(name="reply_draft", run_type="tool", process_inputs=_hide)
 def reply_draft(masters, claim, classification_result, candidates, qa_review):
     who = f"{claim['customer_id']} 품질 담당자님"
-    what = f"{claim.get('reported_part_no') or claim.get('spec_id')} (Lot {claim.get('lot_id') or '미기재'})"
+    what = f"{claim.get('reported_part_no') or claim.get('spec_id')} (Lot {claim.get('lot_id') or claim.get('reported_lot_no') or '미기재'})"
     question = follow_up(classification_result)
     if question:  # symptom unknown: ask first, no cause guess (label criteria 2-3, WBS 4.8)
-        return (f"{who}, {what} 불량 통보 확인했습니다. {question} "
-                "동일 Lot 재고는 출하 보류 후 선별 여부를 검토하며, 확인되는 대로 회신드리겠습니다.")
+        return f"{who}, {what} 불량 통보 확인했습니다. {question} " + _stock_line(claim, "확인되는 대로 회신드리겠습니다.")
     symptom = classification_result.get("minor_name") or "불량"
     text = f"{who}, {what} {symptom} 불량 통보 확인했습니다. "
     if candidates:
@@ -65,7 +83,7 @@ def reply_draft(masters, claim, classification_result, candidates, qa_review):
             text += "회송해 주시는 시료로 분석을 진행합니다. "
     else:
         text += "현재 원인을 조사 중입니다. "
-    text += "동일 Lot 재고는 출하 보류 후 선별 여부를 검토하며, 결과를 회신드리겠습니다."
+    text += _stock_line(claim, "결과를 회신드리겠습니다.")
     return text
 
 
@@ -74,7 +92,8 @@ class _Reply(BaseModel):
 
 
 REPLY = """고객사 품질 담당자에게 보낼 회신 초안을 3~5문장으로 써라.
-- 접수 확인(제품, Lot, 불량 형태), 원인 범주(확정 아님, 범주 표현 그대로만 쓰고 구체적인 원인·공정·자재·설비 이름은 쓰지 않는다), 시료 분석 계획, 동일 Lot 재고 조치(출하 보류·선별 검토), 결과 회신 약속.
+- 접수 확인(제품, Lot, 불량 형태), 원인 범주(확정 아님, 범주 표현 그대로만 쓰고 구체적인 원인·공정·자재·설비 이름은 쓰지 않는다), 시료 분석 계획, 동일 Lot 재고 조치, 결과 회신 약속.
+- 동일 Lot 재고 조치: 'Lot 확인'이 TRACED일 때만 출하 보류·선별 검토를 쓴다. NOT_FOUND면 기재하신 Lot이 출하 기록에서 확인되지 않는다고 쓰고 라벨 사진이나 Date code를 요청한다. MISSING이면 Lot 번호(또는 Date code)를 요청한다. 두 경우 모두 받으면 해당 Lot 재고를 출하 보류·선별 검토한다고 쓴다.
 - 내부 장비 번호, σ, 검출률, 점수, 내부 시험 항목(보관 시료, 골든 샘플, 출처 확인 등) 같은 내부 정보는 쓰지 않는다.
 - '회송 시료 분석'이 참이면 회송해 주시는 시료로 분석한다고 쓰고, 거짓이면 시료 분석을 언급하지 않는다.
 - 원인 범주가 없으면 조사 중이라고만 쓴다.
@@ -85,7 +104,8 @@ def reply_with_llm(template, claim, classification_result, candidates, qa_review
     question = follow_up(classification_result)
     top = candidates[0] if candidates and not question else None
     facts = {"고객": claim["customer_id"], "제품": claim.get("reported_part_no") or claim.get("spec_id"),
-             "Lot": claim.get("lot_id"), "불량 형태": None if question else classification_result.get("minor_name"),
+             "Lot": claim.get("lot_id") or claim.get("reported_lot_no"), "Lot 확인": lot_status(claim),
+             "불량 형태": None if question else classification_result.get("minor_name"),
              "투입 수량": claim.get("input_qty"), "불량 수량": claim.get("claimed_defect_qty"),
              "원인 범주": DISCLOSURE.get(top.get("cause_category")) if top else None,
              # QA's internal check list (sourced return test, retained samples, ...) is not for the customer;
@@ -156,7 +176,7 @@ def service_action(store, claim, candidates, similar, mode="similar"):
 
 def follow_up_draft(claim, cause, proposal):
     who = f"{claim['customer_id']} 품질 담당자님"
-    what = f"{claim.get('reported_part_no') or claim.get('spec_id')} (Lot {claim.get('lot_id') or '미기재'})"
+    what = f"{claim.get('reported_part_no') or claim.get('spec_id')} (Lot {claim.get('lot_id') or claim.get('reported_lot_no') or '미기재'})"
     area = DISCLOSURE.get(cause.get("cause_category"))
     text = f"{who}, {what} 불량 건의 원인 분석이 끝났습니다. "
     text += (f"{josa(area, '이')} 원인으로 확인되었습니다. " if area else "원인 확인을 마쳤습니다. ")

@@ -267,13 +267,17 @@ def _recurrence_check(masters, store, claim, lot_trace, candidates, review):
 
 
 # The screen's recurrence decision uses three words (재발 / 확산형 재발 / 신규). PRE_ACTION_PRODUCT has no button there yet.
-def _suggestion(result):
+def _suggestion(result, symptom_known=True):
     status, why = result["status"], result.pop("_why", None)
     if status == "RECURRENCE":
         return "확산형 재발" if result["checks"]["in_action_scope"] is False else "재발"
     if status == "PRE_ACTION_PRODUCT":
         return "조치 전 생산품"
     if status == "NOT_APPLICABLE" and why in ("sporadic", "no_action"):
+        if not symptom_known:
+            # the leading candidate is only a guess from the unknown-symptom history: do not pre-select 신규
+            result["reason"] = "접수 증상이 아직 확인되지 않아 재발 여부를 판단하지 않습니다. 고객 회신으로 증상을 확인한 뒤 다시 판정합니다."
+            return None
         return "신규"
     return None  # PENDING_CAUSE_REVIEW, no candidate, no lot: no suggestion until the cause or lot is known
 
@@ -303,7 +307,7 @@ def recurrence_check(masters, store, claim, lot_trace, candidates, review):
     """See _recurrence_check. Adds `suggestion`, the screen's word for the verdict (or None), and `same_lot_followup`
     (a RECURRENCE on a lot that already sent the same symptom back: same event, not a new recurrence)."""
     result = _recurrence_check(masters, store, claim, lot_trace, candidates, review)
-    result["suggestion"] = _suggestion(result)
+    result["suggestion"] = _suggestion(result, claim.get("intake_label") not in ("INSUFFICIENT_INFO", "UNCLASSIFIED", None))
     result.setdefault("same_lot_followup", False)
     _same_lot_followup(store, claim, result)
     return result
