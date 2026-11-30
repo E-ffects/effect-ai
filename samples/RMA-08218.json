@@ -1541,6 +1541,7 @@
      "produced_after_action": true,
      "in_action_scope": false,
      "prior_returns_on_lot": 0,
+     "prior_recurrences_on_lot": 0,
      "first_on_lot": true
     },
     "reason": "Lot LT-01550은 조치 CA-000023(2026-07-30 시행) 이후에 생산됐고 원인이 같습니다. 조치 범위(설비 DSM-02) 밖에서 다시 발생해, 조치가 다른 설비·자재로 수평 전개되지 않은 것으로 보입니다.",
