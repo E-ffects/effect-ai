@@ -117,33 +117,35 @@ def _shift(ts, hours):
 NEIGHBOR_DAYS = 2   # chosen on 2026-07~09 with the re-ranking weights (results/20261127_qa_recheck_v6.md)
 
 
+def shared_scope(masters, store, lot_trace, cause_code, days=NEIGHBOR_DAYS):
+    """Other lots that shared this cause's suspect point with the lot: the same machine at the cause's process within
+    +-days (process cause) or the same material lots (material cause). Inspection causes and ones without a process
+    get none. Returns (lots, where, match) with match SAME_EQUIPMENT or SAME_MATERIAL_LOT; (set(), None, None) if none."""
+    master = masters["causes"].get(cause_code, {})
+    pid, category = master.get("process_id"), master.get("cause_category")
+    lots, where, match = set(), None, None
+    steps = [st for st in lot_trace["steps"] if st["process_id"] == pid] if pid else []
+    if category == "PROCESS" and steps:
+        for st in steps:
+            lots |= {r["lot_id"] for r in store.equipment_runs(st["equipment_id"], _shift(st["started_at"], -days * 24),
+                                                               _shift(st["started_at"], days * 24), pid)}
+        where, match = f"{', '.join(sorted({st['equipment_id'] for st in steps}))} ±{days}일", "SAME_EQUIPMENT"
+    elif category == "MATERIAL" and lot_trace["materials"]:
+        lots = {u["lot_id"] for u in store.material_lot_users([m["material_lot_id"] for m in lot_trace["materials"]])}
+        where, match = "같은 자재 Lot", "SAME_MATERIAL_LOT"
+    lots.discard(lot_trace.get("lot_id"))
+    return (lots, where, match) if lots else (set(), None, None)
+
+
 def neighbor_returns(masters, store, claim, lot_trace, candidates, days=NEIGHBOR_DAYS):
     """Re-review investigation (asked by QA): for each candidate, other lots that shared its suspect point with this lot
-    and came back with the same intake symptom by as_of.
-
-    Process cause: lots run on the same machine at the cause's process within +-days of this lot. Material cause: lots
-    that used the same material lots. Inspection causes and sporadic ones without a machine get no neighbours.
+    (shared_scope) and came back with the same intake symptom by as_of.
     Returns {cause_code: {"count", "rma_ids", "where"}}.
     """
     label = claim.get("intake_label")
-    steps = defaultdict(list)
-    for st in lot_trace["steps"]:
-        steps[st["process_id"]].append(st)
-    material_lots = [m["material_lot_id"] for m in lot_trace["materials"]]
     out = {}
     for c in candidates:
-        master = masters["causes"].get(c["cause_code"], {})
-        pid, category = master.get("process_id"), master.get("cause_category")
-        lots, where = set(), None
-        if category == "PROCESS" and pid in steps:
-            for st in steps[pid]:
-                lots |= {r["lot_id"] for r in store.equipment_runs(st["equipment_id"], _shift(st["started_at"], -days * 24),
-                                                                   _shift(st["started_at"], days * 24), pid)}
-            where = f"{', '.join(sorted({st['equipment_id'] for st in steps[pid]}))} ±{days}일"
-        elif category == "MATERIAL" and material_lots:
-            lots = {u["lot_id"] for u in store.material_lot_users(material_lots)}
-            where = "같은 자재 Lot"
-        lots.discard(lot_trace.get("lot_id"))
+        lots, where, _ = shared_scope(masters, store, lot_trace, c["cause_code"], days)
         hits = [r for r in store.lot_returns(lots) if label and r["intake_label"] == label]
         hits.sort(key=lambda r: r["opened_at"], reverse=True)
         out[c["cause_code"]] = {"count": len(hits), "rma_ids": [r["rma_id"] for r in hits[:3]], "where": where}

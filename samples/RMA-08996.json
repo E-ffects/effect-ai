@@ -121,6 +121,13 @@
        "ref_table": "material_lot",
        "ref_id": "ML-CU_FOIL-B-00859",
        "occurred_at": "2026-10-20T07:38:26+09:00"
+      },
+      {
+       "type": "PRIOR_QA_DECISION",
+       "summary": "같은 Lot 생산 범위의 RMA-08608에 QA가 같은 원인을 확정함 (조사 INV-26-0019)",
+       "ref_table": "claim_cause",
+       "ref_id": "RMA-08608",
+       "occurred_at": "2026-11-21T20:36:52+09:00"
       }
      ],
      "other_equipment": [],
@@ -1423,6 +1430,25 @@
     "suggestion": "신규",
     "same_lot_followup": false
    },
+   "existing_issue": {
+    "suggestion": "기존 불량 추가 반품",
+    "investigation_id": "INV-26-0019",
+    "base_rma_id": "RMA-08608",
+    "cause_code": "CU_FOIL_PROFILE",
+    "cause_name": "동박 표면 처리 불량",
+    "certainty": "CONFIRMED",
+    "decided_at": "2026-11-21T20:36:52+09:00",
+    "match": "SAME_LOT",
+    "where": "같은 Lot",
+    "related_rma_ids": [
+     "RMA-08608",
+     "RMA-08570",
+     "RMA-08563"
+    ],
+    "related_count": 3,
+    "original_rank": 1,
+    "reason": "같은 Lot의 RMA-08608에 QA가 2026-11-21에 원인을 동박 표면 처리 불량으로 확정했고, 이번 반품의 원인 후보에도 같은 원인이 있어 기존 불량의 추가 반품으로 보입니다. 이 범위에서 같은 조사(INV-26-0019)로 판정된 반품이 이미 3건입니다."
+   },
    "similar_cases": [
     {
      "rma_id": "RMA-08515",
@@ -1590,11 +1616,12 @@
    {
     "step": 4,
     "agent": "CAUSE_ANALYSIS",
-    "action": "이전 사례 36건으로 원인 후보 순위: CU_FOIL_PROFILE",
+    "action": "이전 사례 36건으로 원인 후보 순위: CU_FOIL_PROFILE, 같은 Lot 생산 범위에 QA 판정 RMA-08608(CU_FOIL_PROFILE) 있음",
     "tools": [
      "past_cases",
      "similar_cases",
-     "process_signals"
+     "process_signals",
+     "applied_causes"
     ],
     "llm_used": true,
     "elapsed_ms": 1222

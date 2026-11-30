@@ -17,7 +17,7 @@ from datetime import datetime, timedelta
 from langsmith import traceable
 from pydantic import BaseModel
 
-from . import llm
+from . import llm, manufacturing
 
 from ..asof import process_token
 from ..tools.inspection import tested_at
@@ -101,6 +101,76 @@ def recheck(candidates, neighbors, checks):
         c["rank"] = rank
         c.pop("_recheck", None)
     return [c["cause_code"] for c in candidates] != before
+
+
+EXISTING_ISSUE = "기존 불량 추가 반품"
+EXISTING_TOP = 3        # a QA decision counts when its cause is among the top 3 candidates
+MATCH_NAMES = {"SAME_LOT": "같은 Lot", "SAME_EQUIPMENT": "같은 설비", "SAME_MATERIAL_LOT": "같은 자재 Lot"}
+# Beyond the same lot, sharing a machine or material lot is not enough: this lot must itself show the cause
+# (2026-10~ v6: same-machine suggestions 43% -> 55% right with none of the right ones lost, results/)
+LOT_EVIDENCE = {"SAME_EQUIPMENT": {"PROCESS_SIGNAL", "EQUIPMENT_EVENT"}, "SAME_MATERIAL_LOT": {"MATERIAL", "SUPPLIER"}}
+
+
+def existing_issue(masters, store, lot_trace, candidates):
+    """Is this return one more of a defect QA already decided? An earlier return whose cause QA applied by as_of
+    (store.applied_causes), with the same cause as one of the top 3 candidates, from the same production scope: the same
+    lot, or a lot that shared the cause's suspect point (manufacturing.shared_scope: same machine +-2 days, same material
+    lot) when this lot also shows the cause (LOT_EVIDENCE). Returns None when there is no such return; same time or same symptom alone stays in similar_cases.
+    Candidates are checked in rank order, the same lot before the wider scope."""
+    lot_id = lot_trace.get("lot_id")
+    if not lot_id or not candidates:
+        return None
+    for c in candidates[:EXISTING_TOP]:
+        scopes = [({lot_id}, "같은 Lot", "SAME_LOT")]
+        lots, where, match = manufacturing.shared_scope(masters, store, lot_trace, c["cause_code"])
+        if lots and LOT_EVIDENCE[match] & {e["type"] for e in c["evidence"]}:
+            scopes.append((lots, where, match))
+        for lots, where, match in scopes:
+            hits = [r for r in store.applied_causes(lots) if r["cause_code"] == c["cause_code"]]
+            if not hits:
+                continue
+            base = hits[-1]  # the latest decision: the investigation the return would join now
+            same_inv = [r for r in hits if r["investigation_id"] == base["investigation_id"]]
+            certainty = certainty_name(base["certainty_status"])
+            day = base["decided_at"][:10]
+            scope = "같은 Lot의" if match == "SAME_LOT" else f"같은 생산 범위({where})의"
+            reason = (f"{scope} {base['rma_id']}에 QA가 {day}에 원인을 {josa(c['cause_name'], '으로')} {certainty}했고, "
+                      f"이번 반품의 원인 후보에도 같은 원인이 있어 기존 불량의 추가 반품으로 보입니다.")
+            if len(same_inv) > 1:
+                reason += f" 이 범위에서 같은 조사({base['investigation_id']})로 판정된 반품이 이미 {len(same_inv)}건입니다."
+            return {"suggestion": EXISTING_ISSUE, "investigation_id": base["investigation_id"],
+                    "base_rma_id": base["rma_id"], "cause_code": c["cause_code"], "cause_name": c["cause_name"],
+                    "certainty": base["certainty_status"], "decided_at": base["decided_at"], "match": match,
+                    "where": where, "related_rma_ids": [r["rma_id"] for r in reversed(same_inv)][:5],
+                    "related_count": len(same_inv), "original_rank": c["rank"], "reason": reason}
+    return None
+
+
+def _scope_text(issue):
+    return "같은 Lot의" if issue["match"] == "SAME_LOT" else f"같은 생산 범위({issue['where']})의"
+
+
+def promote(candidates, issue):
+    """Put the cause of an existing QA decision first (it is among the top 3) and add the decision as evidence.
+    Returns True if the order changed. Safe to call again after a re-rank."""
+    if not issue:
+        return False
+    i = next((k for k, c in enumerate(candidates) if c["cause_code"] == issue["cause_code"]), None)
+    if i is None:
+        return False
+    c = candidates[i]
+    if not any(e["type"] == "PRIOR_QA_DECISION" for e in c["evidence"]):
+        c["evidence"].append({"type": "PRIOR_QA_DECISION",
+                              "summary": f"{_scope_text(issue)} {issue['base_rma_id']}에 QA가 같은 원인을 "
+                                         f"{certainty_name(issue['certainty'])}함 (조사 {issue['investigation_id']})",
+                              "ref_table": "claim_cause", "ref_id": issue["base_rma_id"],
+                              "occurred_at": issue["decided_at"]})
+    if i == 0:
+        return False
+    candidates.insert(0, candidates.pop(i))
+    for rank, cand in enumerate(candidates, 1):
+        cand["rank"] = rank
+    return True
 
 
 @traceable(name="rank_causes", run_type="tool", process_inputs=_hide)

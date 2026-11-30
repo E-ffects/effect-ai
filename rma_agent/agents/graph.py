@@ -49,6 +49,7 @@ class AnalysisState(TypedDict, total=False):
     escapes: list
     qa_review: dict
     recurrence: dict
+    existing_issue: dict | None
     candidate_lots: dict
     improvement: dict
     customer_reply: str
@@ -123,6 +124,8 @@ def mfg_trace(state, rt, store, outcome):
 @_agent(4, "CAUSE_ANALYSIS")
 def cause_node(state, rt, store, outcome):
     candidates = cause_analysis.rank_causes(rt.masters, store, state["claim"], state["lot_trace"], state["top_k"])
+    issue = cause_analysis.existing_issue(rt.masters, store, state["lot_trace"], candidates)
+    promoted = cause_analysis.promote(candidates, issue)
     before = outcome.n_used
     cause_analysis.explain_with_llm(candidates, state["claim"], state["classification"], outcome)
     similar = cause_analysis.similar_case_items(rt.masters, store, state["claim"])
@@ -132,9 +135,12 @@ def cause_node(state, rt, store, outcome):
     top = ", ".join(c["cause_code"] for c in candidates) or "없음"
     learned = ranker.active()
     how = f", 상위 3개는 학습 모델({learned.name})로 재정렬" if learned and len(candidates) > 1 else ""
-    return ({"candidates": candidates, "similar": similar, "warnings": warnings},
+    if issue:
+        how += (f", {issue['where']}에 QA 판정 {issue['base_rma_id']}({issue['cause_code']}) 있음"
+                + (f" → {issue['original_rank']}순위에서 1순위로" if promoted else ""))
+    return ({"candidates": candidates, "similar": similar, "warnings": warnings, "existing_issue": issue},
             f"이전 사례 {len(store.past_cases(state['claim'].get('intake_label')))}건으로 원인 후보 순위: {top}{how}",
-            ["past_cases", "similar_cases", "process_signals"], outcome.n_used > before)
+            ["past_cases", "similar_cases", "process_signals", "applied_causes"], outcome.n_used > before)
 
 
 def needs_recheck(state, review):
@@ -186,6 +192,7 @@ def cause_recheck(state, rt, store, outcome):
     candidates = [dict(c, evidence=list(c["evidence"])) for c in state["candidates"]]
     first = candidates[0]["cause_name"]
     changed = cause_analysis.recheck(candidates, state["neighbors"], state["qa_review"]["candidate_checks"])
+    changed = cause_analysis.promote(candidates, state.get("existing_issue")) or changed  # QA's own decision stays first
     before = outcome.n_used
     if changed:  # explanations may refer to ranks: rewrite them for the new order
         cause_analysis.explain_with_llm(candidates, state["claim"], state["classification"], outcome)
@@ -440,6 +447,7 @@ def run_analysis(rma_id, as_of=None, mode="B", top_k=3, on_progress=None):
             "escape_candidates": state["escapes"],
             "candidate_lots": state["candidate_lots"],
             "recurrence_check": state["recurrence"],
+            "existing_issue": state.get("existing_issue"),
             "similar_cases": state["similar"],
             "drafts": {"customer_reply": state["customer_reply"], "improvement": state["improvement"],
                        "service_action": state["service_action"]},

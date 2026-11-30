@@ -29,7 +29,7 @@ def test_response_fields(example):
     assert out["status"] == "SUCCEEDED" and out["as_of"] == "2026-11-20T12:41:37+09:00"
     result = out["result"]
     assert set(result) == {"classification", "qa_review", "trace_summary", "cause_candidates",
-                           "escape_candidates", "candidate_lots", "recurrence_check", "similar_cases", "drafts"}
+                           "escape_candidates", "candidate_lots", "recurrence_check", "existing_issue", "similar_cases", "drafts"}
     for c in result["cause_candidates"]:
         assert {"rank", "status", "source", "cause_code", "process_id", "equipment_id", "score", "explanation",
                 "evidence"} <= set(c)
@@ -270,3 +270,29 @@ def test_same_lot_returns_are_one_recurrence_event():
     assert later["checks"]["prior_recurrences_on_lot"] == 2
     assert "이미 재발로 확정돼 있어" in later["reason"] and "같은 재발 사건의 후속 반품" in later["reason"]
     assert run_analysis("RMA-08927")["result"]["recurrence_check"]["same_lot_followup"] is False
+
+
+def test_existing_issue_follows_an_earlier_qa_decision_in_the_same_production_scope():
+    """QA already applied a cause to a return from the same production scope: suggest '기존 불량 추가 반품' and put that
+    cause first. Same lot (RMA-07838, cause was 2nd), same machine +-2 days (RMA-07913, 2nd), same material lot
+    (RMA-07894, already 1st)."""
+    for rma_id, match, inv, code, rank in (("RMA-07838", "SAME_LOT", "INV-26-0014", "ENIG_NI_CORROSION", 2),
+                                           ("RMA-07913", "SAME_EQUIPMENT", "INV-26-0017", "SM_CURE_INSUFFICIENT", 2),
+                                           ("RMA-07894", "SAME_MATERIAL_LOT", "INV-26-0016", "PREPREG_FLOW", 1)):
+        out = run_analysis(rma_id)
+        issue, cands = out["result"]["existing_issue"], out["result"]["cause_candidates"]
+        assert issue["suggestion"] == "기존 불량 추가 반품" and issue["match"] == match
+        assert issue["investigation_id"] == inv and issue["cause_code"] == code and issue["original_rank"] == rank
+        assert issue["certainty"] in ("CONFIRMED", "PROBABLE") and issue["decided_at"] <= out["as_of"]
+        assert issue["base_rma_id"] != rma_id and issue["base_rma_id"] in issue["related_rma_ids"]
+        assert cands[0]["cause_code"] == code and [c["rank"] for c in cands] == list(range(1, len(cands) + 1))
+        assert sum(e["type"] == "PRIOR_QA_DECISION" for e in cands[0]["evidence"]) == 1
+        assert "기존 불량의 추가 반품" in issue["reason"]
+        assert ("1순위로" in out["trace"][3]["action"]) == (rank > 1)
+
+
+def test_no_existing_issue_without_a_qa_decision_in_scope():
+    out = run_analysis("RMA-07208")  # sporadic handling scratch: no machine or material to share, no QA decision on its lot
+    assert out["result"]["existing_issue"] is None
+    assert not any(e["type"] == "PRIOR_QA_DECISION" for c in out["result"]["cause_candidates"] for e in c["evidence"])
+

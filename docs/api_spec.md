@@ -384,7 +384,8 @@ AI 서버(FastAPI)는 아래 함수만 호출한다. 에이전트 내부(LangGra
       }
     ],
     "candidate_lots": {"window_hours": 24, "total": 62, "items": [{"lot_id": "LT-01602", "spec_id": "SEMI-SSD8H", "started_at": "2026-10-16T10:15:45+09:00", "completed_at": "2026-10-24T07:52:46+09:00", "shared": [{"type": "EQUIPMENT", "process_id": "OL_ETCH", "process_name": "외층 에칭", "equipment_id": "OLE-02", "this_lot_at": "2026-10-21T02:20:29+09:00", "other_lot_at": "2026-10-20T07:19:59+09:00", "gap_hours": 19.0}], "shared_count": 16, "matches_top_cause": true, "shipped": true, "first_shipped_at": "2026-10-25T08:45:59+09:00", "shipped_boards": 4278, "known_returns": 0}]},
-    "recurrence_check": {"status": "NOT_APPLICABLE", "corrective_action": null, "checks": null, "reason": "1순위 원인 외층 에칭 잔동에 대해 분석 시점까지 시행된 발생 원인 조치가 없습니다.", "suggestion": "신규"},
+    "recurrence_check": {"status": "NOT_APPLICABLE", "corrective_action": null, "checks": null, "reason": "1순위 원인 외층 에칭 잔동에 대해 분석 시점까지 시행된 발생 원인 조치가 없습니다.", "suggestion": "신규", "same_lot_followup": false},
+    "existing_issue": {"suggestion": "기존 불량 추가 반품", "investigation_id": "INV-26-0021", "base_rma_id": "RMA-08668", "cause_code": "OL_ETCH_RESIDUE", "cause_name": "외층 에칭 잔동", "certainty": "CONFIRMED", "decided_at": "2026-11-19T22:36:39+09:00", "match": "SAME_LOT", "where": "같은 Lot", "related_rma_ids": ["RMA-08668", "RMA-08598", "RMA-08556", "RMA-08555", "RMA-08553"], "related_count": 19, "original_rank": 1, "reason": "같은 Lot의 RMA-08668에 QA가 2026-11-19에 원인을 외층 에칭 잔동으로 확정했고, …"},
     "similar_cases": [
       {"rma_id": "RMA-08486", "opened_at": "2026-11-05T10:32:14+09:00", "claim_date": "2026-11-05", "minor_code": "ELEC02", "minor_name": "쇼트", "cause_code": "OL_ETCH_RESIDUE", "cause_name": "외층 에칭 잔동", "process_id": "OL_ETCH", "equipment_id": "OLE-02", "certainty": "CONFIRMED", "similarity": 0.68, "basis": "같은 증상+같은 제품+같은 Lot+같은 고객+문장 유사", "past_action": null, "recurrence": false, "days_to_resolve": 14, "snippet": "[불량 통보] A01 P/N PCB-ECU6-A1 (Lot LT-01603) ICT·기능검사에서 인접 패턴 …", "corrective_actions": []},
       {"rma_id": "RMA-00300", "opened_at": "2026-01-24T08:59:29+09:00", "claim_date": "2026-01-24", "minor_code": "ELEC02", "minor_name": "쇼트", "cause_code": "FOREIGN_MATERIAL", "cause_name": "공정 이물 혼입", "process_id": "SM", "equipment_id": null, "certainty": "PROBABLE", "similarity": 0.63, "basis": "같은 증상+같은 제품+문장 유사", "past_action": "인쇄실 청정도 관리 강화", "recurrence": false, "days_to_resolve": 72, "snippet": "긴급 품질 이슈 공유드립니다(A04). P/N PCB-ECU6-A1 (Lot LT-00170, D/C 245…", "corrective_actions": [{"category": "PROCESS_LOCAL", "description": "인쇄실 청정도 관리 강화", "implemented_at": "2026-04-14T08:41:16+09:00"}]},
@@ -409,7 +410,7 @@ AI 서버(FastAPI)는 아래 함수만 호출한다. 에이전트 내부(LangGra
     {"step": 1, "agent": "ORCHESTRATOR", "action": "as_of 고정, CS 분류 결과(ELEC02) 수신", "llm_used": false, "elapsed_ms": 40},
     {"step": 2, "agent": "QA", "action": "분석 수준 판정 L3 (차량 고객, 심각도 8)", "tools": ["triage_rules"], "llm_used": false, "elapsed_ms": 30},
     {"step": 3, "agent": "MANUFACTURING", "action": "Lot LT-01603 추적: 공정 경로·조건 이탈·설비 이벤트, 검사 장비·검출률, 자재", "tools": ["lot_process_history", "process_signals", "equipment_events", "lot_tests", "detection_rate", "material_usage"], "llm_used": true, "elapsed_ms": 1800},
-    {"step": 4, "agent": "CAUSE_ANALYSIS", "action": "이전 사례 검색, 원인 후보 순위·설명", "tools": ["past_cases", "similar_cases"], "llm_used": true, "elapsed_ms": 3600},
+    {"step": 4, "agent": "CAUSE_ANALYSIS", "action": "이전 사례 검색, 원인 후보 순위·설명", "tools": ["past_cases", "similar_cases", "process_signals", "applied_causes"], "llm_used": true, "elapsed_ms": 3600},
     {"step": 5, "agent": "QA", "action": "후보별 근거 검토, 승인 요청 (L3)", "tools": ["causal_requirements"], "llm_used": true, "elapsed_ms": 700},
     {"step": 6, "agent": "MANUFACTURING", "action": "1순위 후보(OL_ETCH_RESIDUE)·유출(ESC_ET_FIXTURE)의 공정·검사 개선안 초안", "tools": ["standard_actions"], "llm_used": true, "elapsed_ms": 900},
     {"step": 7, "agent": "CS", "action": "QA 검토 결과로 고객 회신 초안 작성, 처리방안 제안 선별 지원·대금 공제", "tools": ["reply_template", "service_actions"], "llm_used": true, "elapsed_ms": 900}
@@ -435,7 +436,7 @@ AI 서버(FastAPI)는 아래 함수만 호출한다. 에이전트 내부(LangGra
 - `trace`: 항상 7단계다. 재검토 루프를 돌면 그 과정은 5번 단계(QA) 안에 들어간다: 5번 `action`은 "후보별 근거 검토 → 제조 추가 조사 → 원인 재정렬 (1순위 유지) → 재검토, …"처럼 한 줄로 요약하고, `trace[4].substeps`에 4개 기록(QA 추가 조사 요청 → 제조 추가 조사 → 원인분석 재검토 순위 → QA 재검토)이 `step`, `agent`, `action`, `tools`, `llm_used`, `elapsed_ms`로 들어간다. 5번의 `elapsed_ms`는 하위 기록의 합이다. `progress.steps_total`은 7.
 - `model_versions.cause_ranker`: 원인 후보 학습 재정렬(WBS 4.12) 모델 이름, 꺼져 있으면 `null`(기본). 켜면 손으로 정한 점수의 상위 3개 안에서만 순서를 바꾸고, 그 3개의 `score`는 모델 확률이 된다. 필드와 모양은 같다(결과 `results/20261120_cause_ranker_agent_v5.md`).
 - `qa_review`: QA 에이전트의 판정(분석 전: 분석 수준·승인 필요 여부)과 검토(원인분석 후: 후보별 근거) 결과. `candidate_checks[].evidence_status`는 `SUFFICIENT`(확정에 필요한 근거 충분), `PARTIAL`(일부 있음, 예: 반송품 시험 대기), `INSUFFICIENT`(근거 부족). 기준은 원인별 필요 근거 규칙(`qa_causal_requirement`)이다.
-- `evidence[].type`: `SIMILAR_CASE`, `PROCESS_SIGNAL`, `EQUIPMENT_EVENT`, `INSPECTION`, `MATERIAL`, `SUPPLIER`, `NEIGHBOR_RETURNS`(재검토에서 찾은 인접 Lot 같은 증상 반품, `ref_id`는 가장 최근 반품)
+- `evidence[].type`: `SIMILAR_CASE`, `PROCESS_SIGNAL`, `EQUIPMENT_EVENT`, `INSPECTION`, `MATERIAL`, `SUPPLIER`, `NEIGHBOR_RETURNS`(재검토에서 찾은 인접 Lot 같은 증상 반품, `ref_id`는 가장 최근 반품), `PRIOR_QA_DECISION`(같은 생산 범위의 앞선 QA 원인 판정, `ref_id`는 그 반품. `existing_issue` 참고)
   - `SUPPLIER`: 이 Lot의 자재가 과거 확정 사례의 문제 자재와 같은 공급사·같은 종류의 다른 Lot이다. 참고 정보이며 점수와 QA 생산 근거에는 쓰지 않는다.
 - `evidence[].ref_table` / `ref_id`: 화면에서 근거를 눌렀을 때 이동할 원천 레코드
 - 장비는 **이 Lot이 실제로 지난 장비**를 준다. 과거 사례의 장비와 다를 수 있다. 예: P01R은 과거 사례가 DRL-03이지만 답은 DRL-01이다.
@@ -560,6 +561,10 @@ AI 서버(FastAPI)는 아래 함수만 호출한다. 에이전트 내부(LangGra
 | `checks.lot_id`, `lot_started_at`, `produced_after_action` | 이 Lot의 생산 시작과 조치 이후 생산 여부 |
 | `checks.in_action_scope` | 이 Lot이 조치 범위의 설비를 거쳤거나 자재 Lot을 썼는가(범위가 없으면 `null`) |
 | `reason` | 화면에 그대로 보여 줄 한 문장 |
+| `checks.prior_returns_on_lot` | 분석 시점까지 같은 Lot에서 들어온 다른 반품 수 (참고) |
+| `checks.prior_recurrences_on_lot` | 그중 분석 시점까지 재발(`recurrence_review` RECURRENCE)로 확정된 반품 수 |
+| `checks.first_on_lot` | 같은 Lot의 첫 반품인가 |
+| `same_lot_followup` | `true`면 같은 Lot의 재발이 이미 확정된 뒤 들어온 **같은 재발 사건의 후속 반품**. `status`가 `RECURRENCE`이고 `prior_recurrences_on_lot` ≥ 1일 때만 `true`(이전 반품이 있기만 해서는 `false`: 그 Lot의 재발이 한 번도 알려지지 않을 수 있음). `reason` 끝에 한 문장이 붙음. `status`·`suggestion`은 바꾸지 않음 |
 | `suggestion` | 화면 "재발여부 확정"의 AI 제안 단어. `RECURRENCE`이고 조치 범위 안이면 `재발`, 범위 밖이면 `확산형 재발`, `PRE_ACTION_PRODUCT`는 `조치 전 생산품`(화면에 버튼 추가 필요), 조치가 없거나 단발성이면 `신규`, 그 밖은 `null`(제안 없음). 화면의 `{suggestion, basis}`에는 `suggestion`과 `reason`을 쓴다 |
 
 예시 4가지 (v5 실제 출력, `//` 줄은 설명):
@@ -654,6 +659,35 @@ AI 서버(FastAPI)는 아래 함수만 호출한다. 에이전트 내부(LangGra
   "reason": "1순위 원인 외층 에칭 잔동에 대해 분석 시점까지 시행된 발생 원인 조치가 없습니다.",
   "suggestion": "신규"
 }
+```
+
+- **재발 검토 요청 알림(Spring)과의 관계**: `same_lot_followup`은 참고 정보다. 화면에서 QA가 내린 재발 판정은 `app.rma_recurrence_decision`에 저장되고 AI가 읽는 `recurrence_review`에는 들어가지 않으므로, 운영에서는 이 값이 거의 `true`가 되지 않는다. 같은 Lot 반품마다 알림이 반복되지 않게 하려면 Spring이 `(checks.lot_id, checks.cause_code)` 기준으로 검토 요청을 한 번만 만든다.
+- 정확도 (v6, `results/20261130_recurrence_lot_v6_confirmed.md`): 재발 사건 5/5, Lot 72.2%, 반품 82.0%. Lot 단위 정밀도 47.8%라서 AI 제안은 확정이 아니라 **검토 요청**으로 쓴다.
+
+#### 기존 불량 추가 반품 (`result.existing_issue`)
+원인 분석 단계(4단계)에서, **QA가 이미 원인을 판정한 반품이 같은 생산 범위에 있는지** 본다. 원인 불명으로 들어온 첫 반품을 QA가 나중에 판정했다면, 그 뒤 같은 범위에서 들어온 반품은 같은 조사(investigation)에 묶을 후보다.
+
+- **앞선 QA 판정**: 분석 시점까지 다른 반품에 적용된 원인(`claim_cause` APPLIES·APPLIES_PHOTO_ONLY, 원인 판정 승인). 확정(CONFIRMED)과 추정(PROBABLE)을 모두 쓰고 `certainty`로 구분한다(화면에서 QA가 승인한 원인은 Spring이 PROBABLE로 저장).
+- **같은 원인**: 그 원인이 이번 분석의 원인 후보 3순위 안에 있어야 한다. 있으면 그 원인을 **1순위로 올리고** 근거 `PRIOR_QA_DECISION`을 붙인다. 재검토 루프가 순위를 바꿔도 다시 1순위로 둔다.
+- **같은 생산 범위**: 같은 Lot → 원인 공정의 같은 설비 ±2일 → 같은 자재 Lot 순서. 같은 Lot이 아니면 이 Lot에도 그 원인의 근거(설비: 공정 신호·설비 이벤트, 자재: 자재·공급사 근거)가 있어야 한다.
+- 생산 시기나 증상만 같으면 제안하지 않는다(`null`). 그런 반품은 `similar_cases`에만 보인다.
+- 재발 판정과는 따로 간다. 조치 후 생산된 Lot이면 `recurrence_check`도 그대로 붙는다.
+- 정확도 (v6, 2026-10 이후 3,531건, `results/20261130_existing_issue_v6.md`): 제안 1,563건 중 실제로 그 조사에 묶인 비율 95.9%. 같은 Lot 98.7%, 같은 설비 55.4%. 같은 Lot에 QA 판정이 이미 있던 반품의 재현율 99.0%.
+
+| 필드 | 뜻 |
+|---|---|
+| `suggestion` | 항상 `"기존 불량 추가 반품"` (제안이 없으면 `existing_issue` 자체가 `null`) |
+| `investigation_id` | 묶을 후보 조사 (앞선 QA 판정이 속한 조사) |
+| `base_rma_id`, `decided_at`, `certainty` | 참고한 QA 판정 (가장 최근 것), 판정 시각, 확정·추정 |
+| `cause_code`, `cause_name` | 같은 원인 |
+| `match`, `where` | 근거 범위 `SAME_LOT`·`SAME_EQUIPMENT`·`SAME_MATERIAL_LOT`, 화면용 설명 (예 `"SMR-02 ±2일"`) |
+| `related_rma_ids`, `related_count` | 이 범위에서 같은 조사로 판정된 반품 (최근 5건), 건수 |
+| `original_rank` | 올리기 전 순위 (1이면 원래 1순위) |
+| `reason` | 화면에 그대로 보여 줄 문장 |
+
+```jsonc
+// RMA-08927: 같은 Lot의 RMA-08668을 QA가 외층 에칭 잔동으로 확정
+{"suggestion": "기존 불량 추가 반품", "investigation_id": "INV-26-0021", "base_rma_id": "RMA-08668", "cause_code": "OL_ETCH_RESIDUE", "cause_name": "외층 에칭 잔동", "certainty": "CONFIRMED", "decided_at": "2026-11-19T22:36:39+09:00", "match": "SAME_LOT", "where": "같은 Lot", "related_rma_ids": ["RMA-08668", "RMA-08598", "RMA-08556", "RMA-08555", "RMA-08553"], "related_count": 19, "original_rank": 1, "reason": "같은 Lot의 RMA-08668에 QA가 2026-11-19에 원인을 외층 에칭 잔동으로 확정했고, 이번 반품의 원인 후보에도 같은 원인이 있어 기존 불량의 추가 반품으로 보입니다. 이 범위에서 같은 조사(INV-26-0021)로 판정된 반품이 이미 19건입니다."}
 ```
 
 ### 3-4. `GET /claims/{rma_id}/similar?as_of=...&limit=5`
@@ -953,6 +987,7 @@ AI 서비스는 DB에 **쓰지 않는다.** DB 계정은 읽기 전용으로 준
 | 원인 후보 표 (순위·원인·공정·장비·점수·상태) | 원인분석 | `cause_candidates` |
 | 검토 근거 (공정 조건 이탈, 설비 이벤트, 검출률) | 제조 | `cause_candidates[].evidence`, `escape_candidates` |
 | 유사 사례 | 원인분석 | `similar_cases` |
+| 기존 불량 추가 반품 (조사 연결 제안) | 원인분석 | `existing_issue` |
 | QA 검토 · 승인 사유 · 채택/기각 버튼 | QA → 사람 | `qa_review` |
 | 회신 초안 | CS | `drafts.customer_reply` |
 | 개선안 초안 (공정 개선 · 검사 기준 개선) | 제조 | `drafts.improvement` |
