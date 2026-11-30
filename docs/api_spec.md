@@ -2,7 +2,7 @@
 
 - 작성: 2026-11-18 (AI/DATA 유희범)
 - 대상: 백엔드(Spring Boot), 프론트(Vue), 인프라
-- 데이터: PCB RMA v5 (기준 시점 2026-12-31. 2026-11-19부터 팀 공식, 이전은 v4)
+- 데이터: PCB RMA v6 (v5의 날짜를 +1년 한 데이터, 기준 시점 2026-12-31. 2026-11-25부터 팀 공식, 이전은 v5)
 - 상태: **초안.** 3장 API와 5장 저장 책임을 팀이 확인하면 v1.0으로 확정한다.
 
 ## 요약
@@ -285,7 +285,7 @@ AI 서버(FastAPI)는 아래 함수만 호출한다. 에이전트 내부(LangGra
   "analysis_id": "ana-20251120-08743-01",
   "rma_id": "RMA-08927",
   "status": "RUNNING",
-  "progress": {"current_agent": "MANUFACTURING", "steps_done": 2, "steps_total": 10},
+  "progress": {"current_agent": "MANUFACTURING", "steps_done": 2, "steps_total": 7},
   "result": null
 }
 ```
@@ -432,7 +432,7 @@ AI 서버(FastAPI)는 아래 함수만 호출한다. 에이전트 내부(LangGra
   - 과거 처리 기록이 하나도 없으면 `null`이다
   - 점검: 2026-10월 이후 처리 기록이 있는 반품 3,319건에서 실제 처리와 68.0% 일치(같은 유력 원인의 과거 반품 기준은 67.2%, `scripts/eval_service_action.py`). 제안이며, 처리 결정은 CS가 한다
 - `cause_candidates[].score`: 0~1. 같은 응답 안의 순위 비교용이며, 확률이 아니다. 재검토 루프를 돌았으면 재검토 점수(원래 점수 + 인접 반품 비율 + 생산 기록 근거를 0~1로 다시 맞춘 값)다.
-- `trace`: 재검토 루프를 돌면 10단계(⑤ QA 추가 조사 요청 → ⑥ 제조 추가 조사 → ⑦ 원인분석 재검토 순위 → ⑧ QA 재검토), 돌지 않으면 7단계. `progress.steps_total`은 10이고, 7단계로 끝나도 상태가 `SUCCEEDED`면 완료다.
+- `trace`: 항상 7단계다. 재검토 루프를 돌면 그 과정은 5번 단계(QA) 안에 들어간다: 5번 `action`은 "후보별 근거 검토 → 제조 추가 조사 → 원인 재정렬 (1순위 유지) → 재검토, …"처럼 한 줄로 요약하고, `trace[4].substeps`에 4개 기록(QA 추가 조사 요청 → 제조 추가 조사 → 원인분석 재검토 순위 → QA 재검토)이 `step`, `agent`, `action`, `tools`, `llm_used`, `elapsed_ms`로 들어간다. 5번의 `elapsed_ms`는 하위 기록의 합이다. `progress.steps_total`은 7.
 - `model_versions.cause_ranker`: 원인 후보 학습 재정렬(WBS 4.12) 모델 이름, 꺼져 있으면 `null`(기본). 켜면 손으로 정한 점수의 상위 3개 안에서만 순서를 바꾸고, 그 3개의 `score`는 모델 확률이 된다. 필드와 모양은 같다(결과 `results/20261120_cause_ranker_agent_v5.md`).
 - `qa_review`: QA 에이전트의 판정(분석 전: 분석 수준·승인 필요 여부)과 검토(원인분석 후: 후보별 근거) 결과. `candidate_checks[].evidence_status`는 `SUFFICIENT`(확정에 필요한 근거 충분), `PARTIAL`(일부 있음, 예: 반송품 시험 대기), `INSUFFICIENT`(근거 부족). 기준은 원인별 필요 근거 규칙(`qa_causal_requirement`)이다.
 - `evidence[].type`: `SIMILAR_CASE`, `PROCESS_SIGNAL`, `EQUIPMENT_EVENT`, `INSPECTION`, `MATERIAL`, `SUPPLIER`, `NEIGHBOR_RETURNS`(재검토에서 찾은 인접 Lot 같은 증상 반품, `ref_id`는 가장 최근 반품)
@@ -917,7 +917,7 @@ AI 서비스는 DB에 **쓰지 않는다.** DB 계정은 읽기 전용으로 준
 | API | 같음 | 같음 |
 | 원인분석 완료 시간 | 5~15초 | 15~60초 |
 | 같은 입력 → 같은 순위 | 예 | 실행마다 다를 수 있음 |
-| `trace` 단계 수 | 7단계, QA 재검토 루프를 돌면 10단계 (… → QA 검토 → 제조 추가 조사 → 원인분석 재검토 → QA 재검토 → 제조 개선안 → CS 회신) | 원인분석 안에서 도구 호출이 4~8회 추가 |
+| `trace` 단계 수 | 항상 7단계. QA 재검토 루프(QA 요청 → 제조 추가 조사 → 원인분석 재검토 → QA 재검토)는 5번 단계의 `substeps` | 원인분석 안에서 도구 호출이 4~8회 추가 |
 | 시간 초과 | 30초 | 90초 |
 | LLM 호출 비용 (1건) | 약 5회 | 약 10~15회 |
 | 화면 처리 | 진행 상태 표시 | 진행 상태 + 오래 걸릴 때 안내 문구 |
