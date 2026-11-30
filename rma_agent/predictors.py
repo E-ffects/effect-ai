@@ -82,4 +82,32 @@ class CauseAgentC:
                                             + [e for c in candidates for e in c["other_equipment"]]))
 
 
-PREDICTORS = {"A": BaselineA, "B": BaselineB, "C": CauseAgentC}
+class ReviewedAgentD(CauseAgentC):
+    """C plus the graph's QA re-review loop: QA checks the top 3, the manufacturing agent counts same-symptom returns on
+    neighbouring lots, the cause agent re-ranks (agents/graph.py: qa_review -> mfg_investigate -> cause_recheck)."""
+    name = "D_reviewed_agent"
+    description = "C + QA 재검토 루프 (인접 Lot 같은 증상 반품, 생산 기록 근거로 상위 3개 재정렬)"
+
+    def predict(self, store, claim):
+        from .agents import cause_analysis, manufacturing, qa
+        from .agents.cs import NOT_CLASSIFIED
+        if self._conn is not store.conn:
+            self._load(store.conn)
+        lot = manufacturing.trace(self.masters, store, self.baseline, claim)
+        candidates = cause_analysis.rank_causes(self.masters, store, claim, lot, top_k=5)
+        if not candidates:
+            return Prediction(note="no past case with this label")
+        head = [dict(c, evidence=list(c["evidence"])) for c in candidates[:3]]
+        review = qa.review(self.masters, store, claim, head, qa.triage(store, claim))
+        if (len(head) > 1 and lot.get("lot_id") and claim.get("intake_label") not in NOT_CLASSIFIED
+                and review["candidate_checks"][0]["evidence_status"] != "SUFFICIENT"):
+            found = manufacturing.neighbor_returns(self.masters, store, claim, lot, head)
+            cause_analysis.recheck(head, found, review["candidate_checks"])
+        ordered = head + candidates[3:]
+        return Prediction(causes=[c["cause_code"] for c in ordered],
+                          processes=_unique(c["process_id"] for c in ordered),
+                          equipment=_unique([c["equipment_id"] for c in ordered]
+                                            + [e for c in ordered for e in c["other_equipment"]]))
+
+
+PREDICTORS = {"A": BaselineA, "B": BaselineB, "C": CauseAgentC, "D": ReviewedAgentD}

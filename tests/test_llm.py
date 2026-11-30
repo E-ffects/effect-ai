@@ -32,6 +32,8 @@ def test_sentences_from_llm(llm_on):
     process = result["drafts"]["improvement"]["process"][0]
     assert process["action"] == "LLM 공정 개선안" and process["standard_action"] != process["action"]
     assert [s["llm_used"] for s in out["trace"]] == [False, False, False, True, True, True, True]
+    loop = out["trace"][4]["substeps"]
+    assert [s["llm_used"] for s in loop][:2] == [False, False] and loop[3]["llm_used"]  # QA note only in the final review
 
 
 def test_invented_number_rejected(llm_on):

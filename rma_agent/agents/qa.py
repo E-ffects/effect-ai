@@ -162,7 +162,10 @@ def note_with_llm(review_result, candidates, outcome):
              "승인 사유": review_result["approval_reasons"],
              "후보별 검토": [{"순위": k["rank"], "원인": names[k["cause_code"]], "판정": k["evidence_status"],
                          "갖춘 근거": k["satisfied"], "부족한 근거": k["missing"]} for k in review_result["candidate_checks"]]}
-    result = llm.write("review_note", REVIEW, facts, _ReviewNote, lambda r: [r["review_note"]], outcome)
+    # With one candidate there is no 2nd/3rd rank to compare (the LLM otherwise invents one and the number check drops it)
+    instruction = REVIEW if len(candidates) > 1 else REVIEW.replace(
+        "- 2·3순위와 비교가 필요하면 짧게 덧붙인다.\n", "- 원인 후보는 1개뿐이다. 다른 순위나 후보를 언급하지 않는다.\n")
+    result = llm.write("review_note", instruction, facts, _ReviewNote, lambda r: [r["review_note"]], outcome)
     if result:
         review_result["review_note"] = result["review_note"]
 
@@ -237,7 +240,7 @@ def _recurrence_check(masters, store, claim, lot_trace, candidates, review):
     day, scope_text = action["implemented_at"][:10], _scope_text(scope)
     # Evidence that the leading cause really hit this lot: a condition drift at its process, a material cause, or an
     # equipment event on a machine the earlier fix did not cover. An event alone on the machine that was fixed is
-    # usually routine (chosen on 2025-07~09: precision 36% -> 66%; on 2025-10~: 72% -> 75% with no true recurrence lost).
+    # usually routine (chosen on 2026-07~09: precision 36% -> 66%; on 2026-10~: 72% -> 75% with no true recurrence lost).
     types = {e["type"] for e in top.get("evidence", [])}
     production_evidence = ("PROCESS_SIGNAL" in types or top.get("cause_category") == "MATERIAL"
                            or ("EQUIPMENT_EVENT" in types and in_scope is False))

@@ -7,11 +7,13 @@ from rma_agent import run_analysis, similar_cases
 from rma_agent.agents.runtime import get_runtime
 
 AGENT_ORDER = ["ORCHESTRATOR", "QA", "MANUFACTURING", "CAUSE_ANALYSIS", "QA", "MANUFACTURING", "CS"]
+# the re-review loop is folded into step 5 (QA): QA asks -> manufacturing investigates -> cause re-ranks -> QA reviews
+LOOP_ORDER = ["QA", "MANUFACTURING", "CAUSE_ANALYSIS", "QA"]
 
 
 def sample_claims(n=25, seed=11):
     conn = get_runtime().conn
-    ids = [r[0] for r in conn.execute("select rma_id from rma_claim where opened_at>='2025-06-01' order by rma_id")]
+    ids = [r[0] for r in conn.execute("select rma_id from rma_claim where opened_at>='2026-06-01' order by rma_id")]
     return random.Random(seed).sample(ids, n)
 
 
@@ -24,7 +26,7 @@ def example():
 
 def test_response_fields(example):
     out, _ = example
-    assert out["status"] == "SUCCEEDED" and out["as_of"] == "2025-11-20T12:41:37+09:00"
+    assert out["status"] == "SUCCEEDED" and out["as_of"] == "2026-11-20T12:41:37+09:00"
     result = out["result"]
     assert set(result) == {"classification", "qa_review", "trace_summary", "cause_candidates",
                            "escape_candidates", "candidate_lots", "recurrence_check", "similar_cases", "drafts"}
@@ -50,6 +52,12 @@ def test_trace_and_progress(example):
     assert [s["agent"] for s in out["trace"]] == AGENT_ORDER
     assert [s["step"] for s in out["trace"]] == list(range(1, 8))
     assert sorted(done for _, done, _ in progress) == list(range(1, 8)) and all(t == 7 for _, _, t in progress)
+    step5 = out["trace"][4]
+    assert [s["agent"] for s in step5["substeps"]] == LOOP_ORDER and [s["step"] for s in step5["substeps"]] == [1, 2, 3, 4]
+    assert "추가 조사 요청" in step5["substeps"][0]["action"] and step5["substeps"][2]["action"].startswith("재검토 순위")
+    assert step5["action"].startswith("후보별 근거 검토 → 제조 추가 조사 → 원인 재정렬")
+    assert step5["elapsed_ms"] == sum(s["elapsed_ms"] for s in step5["substeps"])
+    assert all("substeps" not in t for i, t in enumerate(out["trace"]) if i != 4)
 
 
 @pytest.mark.parametrize("rma_id", sample_claims())
@@ -82,9 +90,9 @@ def test_similar_cases_known_before_as_of():
 
 @pytest.mark.parametrize("kwargs, error", [
     ({"rma_id": "RMA-99999"}, "CLAIM_NOT_FOUND"),
-    ({"rma_id": "RMA-08927", "as_of": "2025-11-01T00:00:00+09:00"}, "CLAIM_NOT_FOUND"),   # before it was opened
-    ({"rma_id": "RMA-08927", "as_of": "2025-11-20T10:00:00+09:00"}, "AS_OF_INVALID"),     # opened 08:56, triaged 12:41
-    ({"rma_id": "RMA-08927", "as_of": "2025-11-20 14:40"}, "AS_OF_INVALID"),              # no time zone
+    ({"rma_id": "RMA-08927", "as_of": "2026-11-01T00:00:00+09:00"}, "CLAIM_NOT_FOUND"),   # before it was opened
+    ({"rma_id": "RMA-08927", "as_of": "2026-11-20T10:00:00+09:00"}, "AS_OF_INVALID"),     # opened 08:56, triaged 12:41
+    ({"rma_id": "RMA-08927", "as_of": "2026-11-20 14:40"}, "AS_OF_INVALID"),              # no time zone
     ({"rma_id": "RMA-08927", "as_of": "yesterday"}, "AS_OF_INVALID"),
     ({"rma_id": "RMA-08927", "mode": "C"}, "INVALID_INPUT"),
     ({"rma_id": "", "top_k": 3}, "INVALID_INPUT"),
@@ -212,3 +220,35 @@ def test_follow_up_reply_uses_category_and_korean_action_name():
     assert "자재 쪽 요인" in reply and "CCL_RESIN_VOID" not in reply
     assert not any(code in reply for code in cs.ACTION_NAMES)
     assert [t["agent"] for t in out["trace"]] == ["ORCHESTRATOR", "CS"]
+
+
+def test_re_review_loop_reranks_with_neighbouring_returns():
+    """QA asks for a re-review; the manufacturing agent counts same-symptom returns on lots that shared each candidate's
+    machine; the cause agent re-ranks. Only data known at as_of is used."""
+    from rma_agent.agents import cause_analysis, manufacturing, qa
+    from rma_agent.agents.runtime import get_runtime
+    from rma_agent.asof import analysis_start
+    rt = get_runtime()
+    rma_id = "RMA-08927"
+    as_of = analysis_start(rt.conn, rma_id)
+    store = rt.store(as_of, rma_id)
+    claim = store.claim(rma_id)
+    lot = manufacturing.trace(rt.masters, store, rt.baseline, claim)
+    cands = cause_analysis.rank_causes(rt.masters, store, claim, lot, top_k=3, ranker=None)
+    found = manufacturing.neighbor_returns(rt.masters, store, claim, lot, cands)
+    assert set(found) == {c["cause_code"] for c in cands}
+    top = found[cands[0]["cause_code"]]
+    assert top["count"] > 0 and all(r != rma_id for r in top["rma_ids"])
+    opened = dict(rt.conn.execute("select rma_id, opened_at from rma_claim"))
+    assert all(opened[r] <= as_of for v in found.values() for r in v["rma_ids"])
+    review = qa.review(rt.masters, store, claim, cands, qa.triage(store, claim))
+    cause_analysis.recheck(cands, found, review["candidate_checks"])
+    assert [c["rank"] for c in cands] == [1, 2, 3] and all(0 <= c["score"] <= 1 for c in cands)
+    assert any(e["type"] == "NEIGHBOR_RETURNS" for e in cands[0]["evidence"])
+    scores = [c["score"] for c in cands]
+    assert scores == sorted(scores, reverse=True)
+
+
+def test_no_re_review_when_the_symptom_is_unknown():
+    out = run_analysis("RMA-07936")  # INSUFFICIENT_INFO intake: "same symptom" has no meaning
+    assert len(out["trace"]) == 7 and not any("substeps" in s for s in out["trace"])

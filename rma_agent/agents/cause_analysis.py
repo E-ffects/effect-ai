@@ -29,7 +29,7 @@ SIGNAL_SCORE = {"strong": 1.0, "medium": 0.5, "none": 0.0}
 # Systemic causes (past cases usually name an equipment, or a material lot) should show up in this lot's record.
 # Without a signal at that process the score is cut, more when the lot did not pass any equipment seen in past cases.
 SYSTEMIC_SHARE = 0.5
-PENALTY_NO_MATCH = 0.8          # tuned on 2025-07~09, checked on 2025-10~ (results/)
+PENALTY_NO_MATCH = 0.8          # tuned on 2026-07~09, checked on 2026-10~ (results/)
 PENALTY_MATCH_NO_SIGNAL = 0.5
 
 _hide = lambda inputs: {k: v for k, v in inputs.items() if k not in ("masters", "store")}
@@ -66,6 +66,41 @@ def _step_evidence(step, process_name):
                     "ref_table": "equipment_event", "ref_id": f"{e['event_type']}@{step['equipment_id']}",
                     "occurred_at": e["occurred_at"]})
     return out
+
+
+# Re-review after QA (graph: qa_review -> mfg_investigate -> cause_recheck -> qa_review). Chosen on 2026-07~09, checked
+# on 2026-10~: cause@1 78.2% -> 83.3% (results/20261127_qa_recheck_v6.md).
+RECHECK_NEIGHBOR = 0.5      # x (same-symptom returns on neighbouring lots of this candidate / most among candidates)
+RECHECK_PRODUCTION = 0.1    # QA found this lot's own production record for the candidate
+
+
+def recheck(candidates, neighbors, checks):
+    """Re-rank after QA's review and the manufacturing agent's extra investigation. Returns True if the order changed.
+
+    New score = (score + 0.5 x neighbour share + 0.1 x production record) / 1.6, so it stays in 0~1. Each candidate with
+    neighbouring returns gets a NEIGHBOR_RETURNS evidence line.
+    """
+    if len(candidates) < 2:
+        return False
+    before = [c["cause_code"] for c in candidates]
+    most = max((neighbors.get(c["cause_code"], {}).get("count", 0) for c in candidates), default=0) or 1
+    production = {k["cause_code"]: any(s.startswith("생산 기록") for s in k["satisfied"]) for k in checks}
+    for c in candidates:
+        n = neighbors.get(c["cause_code"], {"count": 0})
+        raw = c["score"] + RECHECK_NEIGHBOR * n["count"] / most + RECHECK_PRODUCTION * production.get(c["cause_code"], False)
+        c["_recheck"] = raw
+        c["score"] = round(raw / (1 + RECHECK_NEIGHBOR + RECHECK_PRODUCTION), 2)
+        if n["count"]:
+            c["evidence"].append({"type": "NEIGHBOR_RETURNS",
+                                  "summary": f"{n['where']} 인접 Lot에서 같은 증상 반품 {n['count']}건 "
+                                             f"(최근 {', '.join(n['rma_ids'])})",
+                                  "ref_table": "rma_claim", "ref_id": n["rma_ids"][0], "occurred_at": None})
+    order = sorted(range(len(candidates)), key=lambda i: (-candidates[i]["_recheck"], i))
+    candidates[:] = [candidates[i] for i in order]
+    for rank, c in enumerate(candidates, 1):
+        c["rank"] = rank
+        c.pop("_recheck", None)
+    return [c["cause_code"] for c in candidates] != before
 
 
 @traceable(name="rank_causes", run_type="tool", process_inputs=_hide)
@@ -131,7 +166,7 @@ def rank_causes(masters, store, claim, lot_trace, top_k=3, ranker=...):
             elif past_lots and sum(1 for c in group if c.material_lot_ids) / len(group) >= SYSTEMIC_SHARE:
                 fit = 1 - PENALTY_NO_MATCH  # past cases name problem material lots; this lot used none of them
                 # Same supplier and material type, other lot: shown for QA (a supplier problem can spread over its
-                # lots) but not scored. Scoring it at x0.5 did not help on 2025-07~09 (results/v5_material_supplier.md).
+                # lots) but not scored. Scoring it at x0.5 did not help on 2026-07~09 (results/v5_material_supplier.md).
                 past_sources = set(store.material_lot_sources(past_lots).values())
                 same_source = [m for m, row in lot_materials.items()
                                if (row["supplier_id"], row["material_type"]) in past_sources]
@@ -224,7 +259,7 @@ def similar_case_items(masters, store, claim, limit=5):
     """Past approved cases for the screen: the same intake label first, ranked by text similarity (character-bigram
     Jaccard of the whole intake text), most recent first on ties. Without a symptom label every past case is a
     candidate. Filtering by label keeps boilerplate (greetings, requests, "Lot unknown") from pulling in cases of
-    another symptom: same cause and label in the top 5 rose from 85.5% to 91.9% on 2025-10~ (chosen on 2025-08~09,
+    another symptom: same cause and label in the top 5 rose from 85.5% to 91.9% on 2026-10~ (chosen on 2026-08~09,
     results/20261119_similar_cases_method.md)."""
     label = claim.get("intake_label")
     labelled = label and label not in ("INSUFFICIENT_INFO", "UNCLASSIFIED")
