@@ -279,21 +279,23 @@ def _suggestion(result):
 
 
 def _same_lot_followup(store, claim, result):
-    """A lot ships to several customers, so one recurring lot sends many returns. Only the lot's first return is a new
-    recurrence; later ones (same lot, already received by as_of) belong to the same event. The verdict
-    stays per return; this marks follow-ups so counts and alerts can be per lot (results/20261130_recurrence_lot_v6.md)."""
+    """A lot ships to several customers, so one recurring lot sends many returns. A return is a follow-up of the same
+    event only when an earlier return from its lot is already confirmed as a recurrence by as_of (recurrence_review, the
+    ledger the screen's recurrence alerts read). Earlier returns that were not confirmed (pending, or judged before the
+    fix) do not count: otherwise a lot could be marked follow-up without its recurrence ever being alerted
+    (v6: 9 of 72 recurring lots, results/20261130_recurrence_lot_v6.md). The verdict stays per return."""
     checks = result.get("checks")
     lot_id = claim.get("lot_id")
     if not checks or not lot_id:
         return
-    # Any earlier return from the lot counts: customers describe the same defect differently (e.g. a crack reported
-    # as an intermittent open), and the verdict already requires the lot to be produced after the fix, same cause.
     same = store.lot_returns([lot_id])
+    confirmed = store.lot_recurrences(lot_id)
     checks["prior_returns_on_lot"] = len(same)
+    checks["prior_recurrences_on_lot"] = len(confirmed)
     checks["first_on_lot"] = not same
-    result["same_lot_followup"] = result["status"] == "RECURRENCE" and bool(same)
+    result["same_lot_followup"] = result["status"] == "RECURRENCE" and bool(confirmed)
     if result["same_lot_followup"]:
-        result["reason"] += (f" 같은 Lot에서 반품이 이미 {len(same)}건 들어와 있어, 새 재발이 아니라 "
+        result["reason"] += (f" 같은 Lot의 반품 {len(confirmed)}건이 이미 재발로 확정돼 있어, 새 재발이 아니라 "
                              "같은 재발 사건의 후속 반품입니다.")
 
 

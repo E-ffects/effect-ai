@@ -362,6 +362,17 @@ class AsOfStore:
                           (*ids, self.as_of, self.as_of), "created_at")
         return [r for r in rows if r["rma_id"] != self.subject]
 
+    def lot_recurrences(self, lot_id):
+        """Other returns on this lot already confirmed as a recurrence (recurrence_review RECURRENCE) by as_of.
+
+        The same ledger feeds the screen's recurrence alerts, so a return counts as a follow-up only when its lot's
+        recurrence has already been confirmed (and alerted)."""
+        rows = self._rows("""select distinct i.rma_id, min(v.reviewed_at) reviewed_at
+                             from recurrence_review v join rma_item i using(rma_item_id)
+                             where i.lot_id=? and v.verdict='RECURRENCE' and v.reviewed_at<=?
+                             group by i.rma_id order by reviewed_at, i.rma_id""", (lot_id, self.as_of), "reviewed_at")
+        return [r for r in rows if r["rma_id"] != self.subject]
+
     def service_actions(self, rma_ids):
         """Customer service actions (replacement, credit, ...) decided by as_of for these returns."""
         ids = sorted(set(rma_ids) - {self.subject})

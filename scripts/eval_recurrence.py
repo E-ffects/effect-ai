@@ -101,6 +101,8 @@ def main():
     said_lots = found_lots | other_lots
     flagged = [x for x in per_return if x[3] == "RECURRENCE"]
     new_alerts = sum(1 for x in flagged if not x[4]) + other_new
+    flagged_lots = {x[0] for x in flagged}
+    alerted_lots = {x[0] for x in flagged if not x[4]}
     lines += ["", "## Lot·사건 단위 (같은 Lot의 반품은 한 사건)", "",
               "| 단위 | 정답 재발 | 찾음 | 재현율 |", "|---|---:|---:|---:|",
               f"| 반품 | {sum(pairs[('RECURRENCE', g)] for g in got_labels):,} | {pairs[('RECURRENCE', 'RECURRENCE')]:,} | "
@@ -110,7 +112,10 @@ def main():
               f"| 재발 사건 (대책) | {len(truth_events)} | {len(found_events)} | {len(found_events) / max(1, len(truth_events)):.1%} |",
               "", f"- Lot 단위 정밀도: 재발로 판정한 Lot {len(said_lots)}개 중 정답 재발 Lot {len(said_lots & truth_lots)}개 "
               f"({len(said_lots & truth_lots) / max(1, len(said_lots)):.1%})",
-              f"- 재발 판정 {len(flagged) + others['RECURRENCE']:,}건 중 같은 Lot 후속 반품을 빼면 새 재발 알림은 {new_alerts:,}건"]
+              f"- 재발 판정 {len(flagged) + others['RECURRENCE']:,}건 중 같은 Lot 후속 반품을 빼면 새 재발 알림은 {new_alerts:,}건",
+              f"- 알림 누락 점검: 재발로 판정한 Lot {len(flagged_lots)}개 중 후속이 아닌 반품이 하나도 없는 Lot "
+              f"{len(flagged_lots - alerted_lots)}개. 후속은 같은 Lot의 앞선 반품이 이미 재발로 확정됐을 때만 붙으므로, "
+              "이 Lot들은 QA가 이미 재발을 확정한 Lot이다 (검토 누락 아님)"]
     text = "\n".join(lines) + "\n"
     print(text)
     if a.out:

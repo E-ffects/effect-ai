@@ -1761,6 +1761,7 @@
      "produced_after_action": false,
      "in_action_scope": true,
      "prior_returns_on_lot": 39,
+     "prior_recurrences_on_lot": 0,
      "first_on_lot": false
     },
     "reason": "Lot LT-00980은 조치 CA-000023(2026-07-30 시행) 전에 생산된 제품입니다. 재발이 아니라 조치 전 생산품의 반품입니다.",

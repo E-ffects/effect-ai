@@ -255,11 +255,18 @@ def test_no_re_review_when_the_symptom_is_unknown():
 
 
 def test_same_lot_returns_are_one_recurrence_event():
-    """A recurring lot sends many returns: only its first is a new recurrence, later ones are follow-ups of the same
-    event (verdict stays RECURRENCE so the screen does not change). LT-01188: RMA-05795 first, then 05836, 05953."""
-    first, second, third = (run_analysis(r)["result"]["recurrence_check"] for r in ("RMA-05795", "RMA-05836", "RMA-05953"))
-    assert [x["status"] for x in (first, second, third)] == ["RECURRENCE"] * 3
-    assert [x["same_lot_followup"] for x in (first, second, third)] == [False, True, True]
-    assert [x["checks"]["prior_returns_on_lot"] for x in (first, second, third)] == [0, 1, 2]
-    assert "같은 재발 사건의 후속 반품" in third["reason"] and "후속" not in first["reason"]
+    """A recurring lot sends many returns. A return is a follow-up only when an earlier return from its lot is already
+    confirmed as a recurrence by as_of; earlier returns alone are not enough, or the lot's recurrence could go unalerted.
+    LT-01188: 05795, 05836, 05953 arrive before any is confirmed, so each is still a recurrence to alert.
+    LT-01246: RMA-06789 arrives after two returns of its lot were confirmed, so it is a follow-up."""
+    early = [run_analysis(r)["result"]["recurrence_check"] for r in ("RMA-05795", "RMA-05836", "RMA-05953")]
+    assert [x["status"] for x in early] == ["RECURRENCE"] * 3
+    assert [x["checks"]["prior_returns_on_lot"] for x in early] == [0, 1, 2]
+    assert [x["checks"]["prior_recurrences_on_lot"] for x in early] == [0, 0, 0]
+    assert [x["same_lot_followup"] for x in early] == [False] * 3
+    assert all("후속" not in x["reason"] for x in early)
+    later = run_analysis("RMA-06789")["result"]["recurrence_check"]
+    assert later["status"] == "RECURRENCE" and later["same_lot_followup"] is True
+    assert later["checks"]["prior_recurrences_on_lot"] == 2
+    assert "이미 재발로 확정돼 있어" in later["reason"] and "같은 재발 사건의 후속 반품" in later["reason"]
     assert run_analysis("RMA-08927")["result"]["recurrence_check"]["same_lot_followup"] is False
