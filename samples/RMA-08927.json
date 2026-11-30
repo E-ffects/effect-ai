@@ -171,6 +171,13 @@
        "ref_table": "rma_claim",
        "ref_id": "RMA-08895",
        "occurred_at": null
+      },
+      {
+       "type": "PRIOR_QA_DECISION",
+       "summary": "같은 Lot 생산 범위의 RMA-08668에 QA가 같은 원인을 확정함 (조사 INV-26-0021)",
+       "ref_table": "claim_cause",
+       "ref_id": "RMA-08668",
+       "occurred_at": "2026-11-19T22:36:39+09:00"
       }
      ],
      "other_equipment": [],
@@ -1706,6 +1713,27 @@
     "suggestion": "신규",
     "same_lot_followup": false
    },
+   "existing_issue": {
+    "suggestion": "기존 불량 추가 반품",
+    "investigation_id": "INV-26-0021",
+    "base_rma_id": "RMA-08668",
+    "cause_code": "OL_ETCH_RESIDUE",
+    "cause_name": "외층 에칭 잔동",
+    "certainty": "CONFIRMED",
+    "decided_at": "2026-11-19T22:36:39+09:00",
+    "match": "SAME_LOT",
+    "where": "같은 Lot",
+    "related_rma_ids": [
+     "RMA-08668",
+     "RMA-08598",
+     "RMA-08556",
+     "RMA-08555",
+     "RMA-08553"
+    ],
+    "related_count": 19,
+    "original_rank": 1,
+    "reason": "같은 Lot의 RMA-08668에 QA가 2026-11-19에 원인을 외층 에칭 잔동으로 확정했고, 이번 반품의 원인 후보에도 같은 원인이 있어 기존 불량의 추가 반품으로 보입니다. 이 범위에서 같은 조사(INV-26-0021)로 판정된 반품이 이미 19건입니다."
+   },
    "similar_cases": [
     {
      "rma_id": "RMA-08486",
@@ -1890,11 +1918,12 @@
    {
     "step": 4,
     "agent": "CAUSE_ANALYSIS",
-    "action": "이전 사례 228건으로 원인 후보 순위: OL_ETCH_RESIDUE, ET_RETEST_MISJUDGE, FOREIGN_MATERIAL",
+    "action": "이전 사례 228건으로 원인 후보 순위: OL_ETCH_RESIDUE, ET_RETEST_MISJUDGE, FOREIGN_MATERIAL, 같은 Lot 생산 범위에 QA 판정 RMA-08668(OL_ETCH_RESIDUE) 있음",
     "tools": [
      "past_cases",
      "similar_cases",
-     "process_signals"
+     "process_signals",
+     "applied_causes"
     ],
     "llm_used": true,
     "elapsed_ms": 2550

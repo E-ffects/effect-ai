@@ -373,6 +373,23 @@ class AsOfStore:
                              group by i.rma_id order by reviewed_at, i.rma_id""", (lot_id, self.as_of), "reviewed_at")
         return [r for r in rows if r["rma_id"] != self.subject]
 
+    def applied_causes(self, lot_ids):
+        """QA cause decisions applied to returns on these lots by as_of: the claim was linked to a cause
+        (claim_cause APPLIES / APPLIES_PHOTO_ONLY) and the cause assessment approved. Certainty (CONFIRMED, PROBABLE)
+        is kept for display only: a cause QA approves on the screen is stored as PROBABLE. The analysed return excluded."""
+        ids = sorted(set(lot_ids))
+        if not ids:
+            return []
+        rows = self._rows(f"""select i.lot_id, i.rma_id, a.cause_code, a.investigation_id, a.certainty_status,
+                                     cc.decided_at, a.approved_at
+                              from claim_cause cc join cause_assessment a using(cause_assessment_id)
+                              join rma_item i using(rma_item_id)
+                              where i.lot_id in ({','.join('?' * len(ids))})
+                              and cc.applicability in ('APPLIES', 'APPLIES_PHOTO_ONLY')
+                              and cc.decided_at<=? and a.approved_at<=?
+                              order by cc.decided_at, i.rma_id""", (*ids, self.as_of, self.as_of), "decided_at")
+        return [r for r in rows if r["rma_id"] != self.subject]
+
     def service_actions(self, rma_ids):
         """Customer service actions (replacement, credit, ...) decided by as_of for these returns."""
         ids = sorted(set(rma_ids) - {self.subject})

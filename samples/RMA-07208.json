@@ -1688,6 +1688,7 @@
     "suggestion": "신규",
     "same_lot_followup": false
    },
+   "existing_issue": null,
    "similar_cases": [
     {
      "rma_id": "RMA-03405",
@@ -1914,7 +1915,8 @@
     "tools": [
      "past_cases",
      "similar_cases",
-     "process_signals"
+     "process_signals",
+     "applied_causes"
     ],
     "llm_used": true,
     "elapsed_ms": 1079
