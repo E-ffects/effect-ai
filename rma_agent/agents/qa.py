@@ -278,8 +278,30 @@ def _suggestion(result):
     return None  # PENDING_CAUSE_REVIEW, no candidate, no lot: no suggestion until the cause or lot is known
 
 
+def _same_lot_followup(store, claim, result):
+    """A lot ships to several customers, so one recurring lot sends many returns. Only the lot's first return is a new
+    recurrence; later ones (same lot, already received by as_of) belong to the same event. The verdict
+    stays per return; this marks follow-ups so counts and alerts can be per lot (results/20261130_recurrence_lot_v6.md)."""
+    checks = result.get("checks")
+    lot_id = claim.get("lot_id")
+    if not checks or not lot_id:
+        return
+    # Any earlier return from the lot counts: customers describe the same defect differently (e.g. a crack reported
+    # as an intermittent open), and the verdict already requires the lot to be produced after the fix, same cause.
+    same = store.lot_returns([lot_id])
+    checks["prior_returns_on_lot"] = len(same)
+    checks["first_on_lot"] = not same
+    result["same_lot_followup"] = result["status"] == "RECURRENCE" and bool(same)
+    if result["same_lot_followup"]:
+        result["reason"] += (f" 같은 Lot에서 반품이 이미 {len(same)}건 들어와 있어, 새 재발이 아니라 "
+                             "같은 재발 사건의 후속 반품입니다.")
+
+
 def recurrence_check(masters, store, claim, lot_trace, candidates, review):
-    """See _recurrence_check. Adds `suggestion`, the screen's word for the verdict (or None)."""
+    """See _recurrence_check. Adds `suggestion`, the screen's word for the verdict (or None), and `same_lot_followup`
+    (a RECURRENCE on a lot that already sent the same symptom back: same event, not a new recurrence)."""
     result = _recurrence_check(masters, store, claim, lot_trace, candidates, review)
     result["suggestion"] = _suggestion(result)
+    result.setdefault("same_lot_followup", False)
+    _same_lot_followup(store, claim, result)
     return result

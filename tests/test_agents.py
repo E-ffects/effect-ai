@@ -252,3 +252,14 @@ def test_re_review_loop_reranks_with_neighbouring_returns():
 def test_no_re_review_when_the_symptom_is_unknown():
     out = run_analysis("RMA-07936")  # INSUFFICIENT_INFO intake: "same symptom" has no meaning
     assert len(out["trace"]) == 7 and not any("substeps" in s for s in out["trace"])
+
+
+def test_same_lot_returns_are_one_recurrence_event():
+    """A recurring lot sends many returns: only its first is a new recurrence, later ones are follow-ups of the same
+    event (verdict stays RECURRENCE so the screen does not change). LT-01188: RMA-05795 first, then 05836, 05953."""
+    first, second, third = (run_analysis(r)["result"]["recurrence_check"] for r in ("RMA-05795", "RMA-05836", "RMA-05953"))
+    assert [x["status"] for x in (first, second, third)] == ["RECURRENCE"] * 3
+    assert [x["same_lot_followup"] for x in (first, second, third)] == [False, True, True]
+    assert [x["checks"]["prior_returns_on_lot"] for x in (first, second, third)] == [0, 1, 2]
+    assert "같은 재발 사건의 후속 반품" in third["reason"] and "후속" not in first["reason"]
+    assert run_analysis("RMA-08927")["result"]["recurrence_check"]["same_lot_followup"] is False
