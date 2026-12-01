@@ -282,3 +282,45 @@ def test_rma_evidence_is_about_this_return():
     for e in out["evidence"]:
         if e["type"] == "KNOWLEDGE":
             assert any(n in e["label"] for n in names) or e["label"].startswith(("조사 ", "대책 ")), e["label"]
+
+
+def test_lookup_same_lot_answers_with_other_returns(monkeypatch):
+    """"같은 Lot에서 다른 반품 또 있어?": the LLM picks the lookup, it runs at the analysis time and its RMAs are evidence."""
+    seen = {}
+
+    def fake(task, instruction, facts, schema):
+        if task == "chat_tool":
+            return {"tool": "same_lot"}
+        seen.update(facts)
+        return {"answer": "네, 같은 Lot에서 다른 반품이 있어요.", "in_scope": True}
+
+    monkeypatch.setattr(llm, "model_name", lambda: "fake:model")
+    monkeypatch.setattr(llm, "generate", fake)
+    out = ask("이 로트로 만든 보드 중에 문제 생긴 거 또 있어?")
+    check_contract(out)
+    lookup = seen["데이터"]["추가 조회"]
+    assert out["intent"] == "LOOKUP_SAME_LOT" and lookup["조회"].startswith("Lot LT-01603")
+    rmas = [i["RMA"] for i in lookup["최근 반품"]]
+    assert rmas and "RMA-08927" not in rmas and all(i["접수일"] <= SAMPLE["analysis"]["as_of"][:10] for i in lookup["최근 반품"])
+    assert [e["rma_id"] for e in out["evidence"][:len(rmas)]] == rmas
+
+
+def test_lookup_without_llm_uses_keywords_and_template():
+    out = ask("같은 Lot에서 다른 반품 또 있어?")
+    assert out["status"] == "FALLBACK" and out["intent"] == "LOOKUP_SAME_LOT" and "Lot LT-01603의 다른 반품" in out["answer"]
+
+
+def test_lookup_never_for_cs(monkeypatch):
+    monkeypatch.setattr(llm, "model_name", lambda: "fake:model")
+    monkeypatch.setattr(llm, "generate", lambda task, *a: pytest.fail("no lookup for CS") if task == "chat_tool" else
+                        {"answer": "확인 후 안내드릴게요.", "in_scope": True})
+    out = ask("이 고객 최근에 같은 불량 또 보냈어?", audience="CS")
+    assert not out["intent"].startswith("LOOKUP")
+
+
+def test_question_without_lookup_runs_none(monkeypatch):
+    monkeypatch.setattr(llm, "model_name", lambda: "fake:model")
+    monkeypatch.setattr(llm, "generate", lambda task, *a: {"tool": "none"} if task == "chat_tool" else
+                        {"answer": "1순위 후보는 외층 에칭 잔동이에요.", "in_scope": True})
+    out = ask("1순위로 확정하려면 뭐가 더 필요해?")
+    assert out["status"] == "ANSWERED" and not out["intent"].startswith("LOOKUP")

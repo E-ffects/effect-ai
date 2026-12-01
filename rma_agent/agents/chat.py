@@ -5,6 +5,9 @@ How an answer is made
 1. Intent from the question (keywords): cause, evidence, similar cases, lots, recurrence, actions, reply, status.
 2. Retrieval: only the context sections that intent needs become the facts. For similar-case questions without
    similar cases in the context, the case library is searched (time-controlled, rma_agent.similar_cases).
+2b. RMA screen, QUALITY: if the question needs data the analysis does not hold (other returns of the same lot, of
+   lots sharing the machine / material lot, of the customer, past actions on the cause), one small LLM call picks
+   the lookup (chat_tools.pick) and it runs at the analysis time; its rows become facts and RMA evidence.
 3. The LLM writes the answer from those facts only (same rules as the agents: no invented numbers, a sentence with
    a number not in the facts is dropped). Without the LLM a template answer is built from the same facts.
 
@@ -20,7 +23,7 @@ from datetime import date
 
 from pydantic import BaseModel
 
-from . import llm, ui_actions
+from . import chat_tools, llm, ui_actions
 from .. import rag
 from ..domain_profile import get_profile
 from ..errors import InvalidInput
@@ -82,6 +85,7 @@ CS_CAUSE_ANSWER = ("원인·설비·Lot 상세는 품질관리자가 검토하�
 
 INSTRUCTION = """품질 시스템 화면의 에이전트 패널에서 담당자 질문에 답하라. 동료에게 설명하듯 자연스러운 존댓말(~요)로 쓴다.
 - '데이터'('검색 자료' 포함)와 '이전 대화'에 있는 내용만 쓴다. 검색 자료는 이 접수가 아니라 과거 사례·사내 기준이므로 그렇게 구분해 쓴다. 질문에 답할 자료가 데이터에 전혀 없을 때만 '지금 화면 자료로는 확인이 안 돼요'라고 쓴다.
+- '추가 조회'는 이 반품 기준으로 DB를 새로 조회한 결과다. 있으면 그 건수와 RMA 번호로 답하고, 조회에 없는 건수는 지어내지 않는다.
 - 첫 문장에 질문의 답을 바로 쓴다. 이어서 근거를 1~2문장으로 쓰고, 담당자가 다음에 확인할 일이 데이터에 있으면(부족한 근거, 회신 대기 등) 마지막 한 문장으로 쓴다. 전체 2~4문장, 줄바꿈과 목록 기호 없이 쓴다.
 - 영문 코드·상태값(예: SMT_REFLOW, NOT_APPLICABLE, WAITING)은 쓰지 않고 데이터에 있는 한국어 이름을 쓴다. RMA·Lot·설비 번호와 수치는 데이터 그대로, 수량 단위는 '개'로 쓴다.
 - 원인 근거는 원인 종류에 맞게 쓴다: 공정 원인은 공정 조건·설비 기록, 자재 원인은 자재 Lot·공급사 기록, 검사 유출은 검출률. 해당 종류의 근거가 데이터에 있으면 '근거가 없다'고 쓰지 않는다.
@@ -469,6 +473,14 @@ def chat(request):
         elif scope_type == "GENERAL":
             template = "현재 질문과 직접 일치하는 사내 기준·사례가 검색되지 않았습니다. 구체적인 불량 유형이나 RMA 번호를 함께 알려주시면 더 정확히 안내해 드립니다."
         reply["warnings"] += rag_warnings
+    if scope_type == "RMA" and not cs and not off_topic and (context.get("analysis") or {}).get("as_of"):
+        lookup = _lookup(message, scope["id"], context["analysis"])
+        if lookup:
+            reply["intent"] = f"LOOKUP_{lookup['tool'].upper()}"
+            facts["추가 조회"] = lookup["facts"]
+            known = {e["rma_id"] for e in lookup["evidence"]}
+            reply["evidence"] = (lookup["evidence"] + [e for e in reply["evidence"] if e["rma_id"] not in known])[:EVIDENCE_LIMIT]
+            template = _lookup_template(lookup["facts"])
     if off_topic and llm.model_name() is None:
         return {**reply, "status": "OUT_OF_SCOPE", "evidence": [], "answer": _out_of_scope(scope_type),
                 "model_version": CHAT_VERSION, "elapsed_ms": _ms(started)}
@@ -495,6 +507,34 @@ def chat(request):
                 "model_version": f"{CHAT_VERSION}+{llm.model_name()}", "elapsed_ms": _ms(started)}
     return {**reply, "status": "ANSWERED", "answer": result["answer"].strip(),
             "model_version": f"{CHAT_VERSION}+{llm.model_name()}", "elapsed_ms": _ms(started)}
+
+
+def _lookup(message, rma_id, analysis):
+    """A DB lookup the analysis result does not answer (chat_tools), at the analysis time. QUALITY only. None when the
+    question needs none or the RMA is not in the AI's DB."""
+    tool = chat_tools.pick(message, llm.Outcome())
+    if not tool:
+        return None
+    try:
+        from .runtime import get_runtime
+        out = chat_tools.run(tool, get_runtime(), rma_id, analysis["as_of"], analysis.get("result"))
+    except Exception as exc:
+        log.info("chat lookup %s skipped for %s: %s", tool, rma_id, exc)
+        return None
+    return {"tool": tool, **out}
+
+
+def _lookup_template(f):
+    if f.get("결과"):
+        return f"{f['결과']}."
+    if f.get("대책") is not None:
+        text = f"{f['조회']}: 같은 원인 확정 반품 {f.get('같은 원인 확정 반품')}"
+        last = f.get("마지막 대책 시행 뒤 같은 원인으로 확정된 반품")
+        text += f", 마지막 대책 시행 뒤 {last}" if last else ", 시행된 대책 없음"
+        return text + "."
+    recent = ", ".join(i["RMA"] for i in f.get("최근 반품", [])[:3])
+    same = f" (그중 같은 증상 {f['그중 같은 증상']})" if f.get("그중 같은 증상") else ""
+    return f"{f['조회']}은 {f['건수']}{same}이에요." + (f" 최근 반품은 {recent}예요." if recent else "")
 
 
 def _out_of_scope(scope_type):
