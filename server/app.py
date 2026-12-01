@@ -89,7 +89,7 @@ class FollowUpRequest(BaseModel):
 
 class ChatScope(BaseModel):
     type: str
-    id: str
+    id: str | None = None   # GENERAL has no id
 
 
 class ChatTurn(BaseModel):
@@ -105,6 +105,8 @@ class ChatRequest(BaseModel):
     thread_id: str | None = None
     history: list[ChatTurn] = Field(default_factory=list)
     context: dict | None = None
+    page: str | None = None    # the screen's path (GENERAL scope: where a screen command is applied)
+    today: str | None = None   # the screen's today, YYYY-MM-DD (relative periods: "지난달", "최근 2주")
 
 
 class RefreshRequest(BaseModel):

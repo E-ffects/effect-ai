@@ -14,11 +14,13 @@ CS: cause, equipment, process and Lot details are never used, even if present in
 """
 import json
 import logging
+import os
 import time
+from datetime import date
 
 from pydantic import BaseModel
 
-from . import llm
+from . import llm, ui_actions
 from .. import rag
 from ..errors import InvalidInput
 from ..tools.names import josa
@@ -69,6 +71,15 @@ INSTRUCTION = """품질 시스템 화면의 에이전트 패널 질문에 답하
 class _Answer(BaseModel):
     answer: str
     in_scope: bool
+
+
+def _today(request):
+    """The screen's today (the frontend sends it). Without it: RMA_REFERENCE_DATE, else the demo reference date."""
+    for raw in (request.get("today"), os.environ.get("RMA_REFERENCE_DATE"), "2025-12-31"):
+        try:
+            return date.fromisoformat(str(raw)[:10])
+        except ValueError:
+            continue
 
 
 def intent_of(message):
@@ -351,7 +362,12 @@ def chat(request):
                 intent = intent_of(turn["text"])
                 break
 
-    reply = {"intent": intent, "evidence": [], "suggestions": [], "warnings": []}
+    reply = {"intent": intent, "evidence": [], "suggestions": [], "warnings": [], "actions": []}
+    if scope_type == "GENERAL":  # a screen command ("지난달 납땜 불량 보여줘"): period and filters only, no LLM
+        command = ui_actions.plan(message, request.get("page"), audience, _today(request))
+        if command:
+            return {**reply, "intent": "NAVIGATE", "status": "ANSWERED", "answer": command["answer"],
+                    "actions": command["actions"], "model_version": CHAT_VERSION, "elapsed_ms": _ms(started)}
     if scope_type == "RMA":
         rma, analysis = context.get("rma") or {}, context.get("analysis")
         if not analysis and intent in NEEDS_ANALYSIS:
