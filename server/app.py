@@ -245,6 +245,11 @@ def create_app(secret=..., runner=None):
             rag.build_in_background()   # chat retrieval index (about 3 s from the embedding cache, 30 s without)
         except Exception:  # still start; /health shows db down and calls return SERVICE_UNAVAILABLE
             log.exception("warm-up failed")
+        try:
+            from rma_agent import privacy
+            privacy.warm_up()           # PII model for masking customer text (fails closed: LLM calls are skipped)
+        except Exception:
+            log.exception("PII model not loaded; customer text will not be sent to the LLM")
         yield
 
     app = FastAPI(title="E!ffect RMA AI", version=VERSION, lifespan=lifespan)
@@ -356,9 +361,9 @@ def create_app(secret=..., runner=None):
             db = "down"
         llm = "ok" if model_name() else "off"   # off: no model or key configured, sentences use templates
         from rma_agent import rag
-        from rma_agent import ranker, similar_rank
+        from rma_agent import privacy, ranker, similar_rank
         return {"status": "ok" if db == "ok" else "degraded", "db": db, "llm": llm, "rag": rag.status(), "rag_store": rag.store_status(),
-                "cause_ranker": ranker.status(), "similar_model": similar_rank.status(), "version": VERSION,
-                "rules": RULES_VERSION}
+                "cause_ranker": ranker.status(), "similar_model": similar_rank.status(), "masking": privacy.status(),
+                "version": VERSION, "rules": RULES_VERSION}
 
     return app

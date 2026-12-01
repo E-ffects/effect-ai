@@ -21,7 +21,7 @@ from langgraph.graph import END, START, StateGraph
 
 from . import cause_analysis, cs, llm, manufacturing, qa
 from .runtime import get_runtime
-from .. import ranker
+from .. import privacy, ranker
 from ..asof import analysis_start
 from ..domain_profile import get_profile
 from ..errors import AsOfInvalid, ClaimNotFound, InvalidInput, ServiceUnavailable, check_as_of
@@ -327,7 +327,8 @@ def run_follow_up(rma_id, cause_code, as_of=None):
         config={"configurable": {"runtime": rt, "llm": outcome}, "run_id": run_id,
                 "run_name": f"rma_follow_up {rma_id}", "tags": ["follow_up", RULES_VERSION],
                 "metadata": {"rma_id": rma_id, "cause_code": cause_code}})
-    warnings = (["LLM_UNAVAILABLE"] if outcome.failed else []) + (["LLM_OUTPUT_REJECTED"] if outcome.rejected else [])
+    warnings = (["LLM_UNAVAILABLE"] if outcome.failed else []) + (["LLM_OUTPUT_REJECTED"] if outcome.rejected else []) + \
+        (["MASKING_UNAVAILABLE"] if outcome.masking_failed else [])
     trace = sorted(state["trace"], key=lambda e: e["order"])
     return {"rma_id": rma_id, "as_of": as_of, "cause_code": cause_code,
             "status": "PARTIAL" if outcome.failed else "SUCCEEDED",
@@ -341,7 +342,10 @@ def run_follow_up(rma_id, cause_code, as_of=None):
 def _tracing_on():
     if os.environ.get("LANGSMITH_API_KEY") and "LANGSMITH_TRACING" not in os.environ:
         os.environ["LANGSMITH_TRACING"] = "true"
-    return os.environ.get("LANGSMITH_TRACING", "").lower() == "true" and bool(os.environ.get("LANGSMITH_API_KEY"))
+    on = os.environ.get("LANGSMITH_TRACING", "").lower() == "true" and bool(os.environ.get("LANGSMITH_API_KEY"))
+    if on:  # graph state holds the claim's raw_text: traces go through privacy.scrub_trace
+        privacy.install_trace_filter()
+    return on
 
 
 def _public(candidate):
@@ -439,6 +443,8 @@ def run_analysis(rma_id, as_of=None, mode="B", top_k=3, on_progress=None):
         warnings.append("LLM_UNAVAILABLE")      # some sentences are templates; ranking and evidence unchanged
     if outcome.rejected:
         warnings.append("LLM_OUTPUT_REJECTED")  # an LLM sentence had a number not in the facts; template kept
+    if outcome.masking_failed:
+        warnings.append("MASKING_UNAVAILABLE")  # customer text could not be masked; those sentences are templates
     if ranker.problem():
         warnings.append("CAUSE_RANKER_UNAVAILABLE")  # configured model not loaded; candidates in rule order
     return {

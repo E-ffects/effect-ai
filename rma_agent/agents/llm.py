@@ -21,6 +21,7 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
+from .. import privacy
 from ..domain_profile import get_profile
 
 log = logging.getLogger(__name__)
@@ -94,6 +95,12 @@ def generate(task, instruction, facts, schema):
         model = _chat_model(model_name(), timeout, 0) if timeout else _chat_model(model_name())
     model = model.with_structured_output(schema)
     prompt = f"{instruction}\n\n사실(JSON):\n{json.dumps(facts, ensure_ascii=False, indent=1)}"
+    # Customer text is masked where it enters the facts (privacy.mask_text); this net catches contact details and
+    # customer names that reached the prompt another way.
+    prompt, found = privacy.safety_net(prompt)
+    if found:
+        log.warning("LLM %s: safety net masked %d spans outside the masked customer-text fields", task, found)
+    privacy.install_trace_filter()
     result = model.invoke([("system", system_prompt()), ("user", prompt)], config={"run_name": f"llm_{task}"})
     return result.model_dump() if isinstance(result, BaseModel) else result
 
@@ -116,6 +123,7 @@ class Outcome:
 
     def __init__(self, budget_s=None):
         self.n_used, self.failed, self.rejected = 0, False, False
+        self.masking_failed = False   # customer text could not be masked: that LLM call was skipped
         self.deadline = time.monotonic() + budget_s if budget_s else None
 
     def limit(self, task):
