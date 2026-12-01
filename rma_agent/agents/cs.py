@@ -74,7 +74,8 @@ def reply_draft(masters, claim, classification_result, candidates, qa_review):
     if question:  # symptom unknown: ask first, no cause guess (label criteria 2-3, WBS 4.8)
         return f"{who}, {what} 불량 통보 확인했습니다. {question} " + _stock_line(claim, "확인되는 대로 회신드리겠습니다.")
     symptom = classification_result.get("minor_name") or "불량"
-    text = f"{who}, {what} {symptom} 불량 통보 확인했습니다. "
+    # "납 젖음 불량" already ends with 불량: "납 젖음 불량 불량 통보" otherwise
+    text = f"{who}, {what} {symptom}{'' if symptom.endswith('불량') else ' 불량'} 통보 확인했습니다. "
     if candidates:
         area = DISCLOSURE.get(candidates[0].get("cause_category"))
         text += (f"현재 {josa(area, '을')} 중심으로 원인을 확인 중입니다. " if area else "현재 원인을 조사 중입니다. ")
