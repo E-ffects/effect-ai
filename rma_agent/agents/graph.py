@@ -436,6 +436,8 @@ def run_analysis(rma_id, as_of=None, mode="B", top_k=3, on_progress=None):
         warnings.append("LLM_UNAVAILABLE")      # some sentences are templates; ranking and evidence unchanged
     if outcome.rejected:
         warnings.append("LLM_OUTPUT_REJECTED")  # an LLM sentence had a number not in the facts; template kept
+    if ranker.problem():
+        warnings.append("CAUSE_RANKER_UNAVAILABLE")  # configured model not loaded; candidates in rule order
     return {
         "rma_id": rma_id, "as_of": as_of, "mode": mode, "status": "PARTIAL" if outcome.failed else "SUCCEEDED",
         "result": {

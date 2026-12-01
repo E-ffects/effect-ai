@@ -61,6 +61,7 @@ def test_longer_spring_secrets_use_hs512():
 def test_health(client):
     body = client.get(f"{B}/health").json()
     assert body["status"] == "ok" and body["db"] == "ok" and body["rules"] == "pcb-v6"
+    assert body["cause_ranker"] == "off" or not body["cause_ranker"].startswith("unavailable")
 
 
 def test_spring_flow_classify_triage_analysis_refresh(client):
