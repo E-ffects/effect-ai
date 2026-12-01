@@ -107,3 +107,16 @@ def test_a_missing_model_file_does_not_stop_the_analysis(monkeypatch):
     assert ranker.status().startswith("unavailable: FileNotFoundError")
     monkeypatch.setenv("RMA_CAUSE_RANKER", "models/cause_ranker_v6.json")
     assert ranker.status() == "cause-lr-2026-09-01" and ranker.problem() is None
+
+
+def test_retrain_replaces_only_when_not_worse():
+    """scripts/retrain.py: the new model replaces the served one only if no number drops more than 0.5%p."""
+    import sys
+    from pathlib import Path
+    pytest.importorskip("sklearn")
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+    import retrain
+    cur = {"@1": 0.850, "@k": 0.970}
+    assert retrain.verdict(cur, {"@1": 0.846, "@k": 0.972}) == "REPLACE"  # within noise
+    assert retrain.verdict(cur, {"@1": 0.880, "@k": 0.960}) == "KEEP"  # better @1 but @3 dropped 1%p
+    assert retrain.month_before("2026-12-01") == "2026-11-01" and retrain.month_before("2027-01-01") == "2026-12-01"
