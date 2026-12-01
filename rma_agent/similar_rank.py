@@ -1,14 +1,17 @@
-"""Learned pick of the first similar case (results/20261201_similar_weights_v6.md). On by default.
+"""Similarity of past cases as one number: text (Dice) blended with a learned "same cause" probability.
 
-similar_case_items() orders past cases with the same intake label by text similarity (character-bigram Jaccard). This
-model looks at that order's top TOP cases and moves the most likely "same cause" case to the first place, weighing text
-similarity together with same lot / equipment the lot passed / product / customer / detection stage / age / certainty.
-Places 2.. stay in text-similarity order: reordering all of them lifted Hit@1 but cut Hit@5 (results/).
-v6, retrained each month on the months before (May-Dec): Hit@1 74.3% -> 84.8%, Hit@5 94.2% -> 97.0%.
+similar_case_items() finds past cases with the same intake label and ranks them by this number, which is also the
+`similarity` shown on the screen, so the order and the number always agree:
+    similarity = (1 - BLEND) x Dice(text) + BLEND x P(same cause | text, same lot, equipment the lot passed, product,
+                 customer, detection stage, age, certainty)
+Dice is 2|A&B| / (|A|+|B|) over character bigrams: the same order as the Jaccard used before, on a more readable scale
+(Jaccard 0.60 = Dice 0.75). The probability comes from a logistic regression; only the text top TOP are blended.
+BLEND 0.2 was chosen on 2026-09 (best Hit@1 losing at most 1%p of Hit@5). v6, retrained each month (May-Dec):
+Hit@1 74.3% -> 83.6%, Hit@5 94.2% -> 95.6% (results/20261201_similar_weights_v6.md).
 
-Setting:  RMA_SIMILAR_MODEL=models/similar_v6.json (default), "off" = text order only.
+Setting:  RMA_SIMILAR_MODEL=models/similar_v6.json (default), "off" = Dice only.
 Train:    python scripts/exp_similar_weights.py --export models/similar_v6.json [--until 2026-12-01]
-A model that cannot be loaded never stops the analysis: text order is used and the reason is logged (status()).
+A model that cannot be loaded never stops the analysis: Dice only, the reason in status() (/health similar_model).
 """
 import json
 import logging
@@ -20,6 +23,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT = "models/similar_v6.json"
 TOP = 50
+BLEND = 0.2
 FEATS = ["jaccard", "jaccard_rank", "same_spec", "same_lot", "same_customer", "same_stage", "same_equipment",
          "log_days", "confirmed"]
 log = logging.getLogger(__name__)
@@ -84,13 +88,20 @@ def status():
     return model.name if model else f"unavailable: {_problems.get(setting)}"
 
 
-def first_pick(ordered, claim, lot_equipment, as_of, model=None):
-    """ordered: [(jaccard, case), ...] in text order. Returns the same list with the model's pick among the first TOP
-    moved to the front (ties keep text order). Unchanged when no model."""
+def dice(jaccard):
+    """Dice from Jaccard over the same bigram sets (same order, readable scale)."""
+    return 2 * jaccard / (1 + jaccard) if jaccard else 0.0
+
+
+def blended(ordered, claim, lot_equipment, as_of, model=None):
+    """ordered: [(jaccard, case), ...] in text order. Returns [(similarity, case), ...] sorted by similarity (ties keep
+    text order). Without a model: Dice for every case, text order."""
     model = model if model is not None else active()
-    if not model or len(ordered) < 2:
-        return ordered
-    head = ordered[:TOP]
-    scores = [model.score(features(c, j, r, claim, lot_equipment, as_of)) for r, (j, c) in enumerate(head, 1)]
-    best = max(range(len(head)), key=lambda i: (scores[i], -i))
-    return [ordered[best]] + ordered[:best] + ordered[best + 1:]
+    out = [(dice(j), i, c) for i, (j, c) in enumerate(ordered)]
+    if model:
+        blend = model.model.get("blend", BLEND)
+        for r, (j, c) in enumerate(ordered[:TOP], 1):
+            p = 1 / (1 + math.exp(-model.score(features(c, j, r, claim, lot_equipment, as_of))))
+            out[r - 1] = ((1 - blend) * dice(j) + blend * p, r - 1, c)
+        out[:TOP] = sorted(out[:TOP], key=lambda x: (-x[0], x[1]))
+    return [(score, c) for score, _, c in out]

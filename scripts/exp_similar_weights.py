@@ -128,7 +128,7 @@ def export(db, out, until, C=0.1):
     sc = StandardScaler().fit(X)
     m = LogisticRegression(C=C, max_iter=3000).fit(sc.transform(X), y)
     model = {"name": f"similar-lr-{until}", "features": FEATS, "mean": sc.mean_.tolist(), "scale": sc.scale_.tolist(),
-             "coef": m.coef_[0].tolist(), "intercept": float(m.intercept_[0]), "C": C, "top": TOP,
+             "coef": m.coef_[0].tolist(), "intercept": float(m.intercept_[0]), "C": C, "top": TOP, "blend": similar_rank.BLEND,
              "trained_on": f"labelled returns opened < {until}", "n_queries": len(qs), "n_rows": int(len(y))}
     Path(out).write_text(json.dumps(model, indent=1) + "\n", encoding="utf-8")
     print(f"saved {out}: {model['name']}, {len(qs):,} returns, {len(y):,} rows")

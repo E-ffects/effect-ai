@@ -325,18 +325,22 @@ def test_no_recurrence_word_is_suggested_before_the_symptom_is_known():
     assert run_analysis("RMA-07208")["result"]["recurrence_check"]["suggestion"] == "신규"  # known symptom: unchanged
 
 
-def test_similar_cases_first_place_is_the_learned_pick(monkeypatch):
-    """A learned model picks the first similar case among the text-similarity top 50; places 2.. keep text order.
-    RMA-08927: the same-lot return RMA-08598 comes first, then the text order (results/20261201_similar_weights_v6.md)."""
+def test_similar_cases_order_and_shown_similarity_are_one_number(monkeypatch):
+    """similarity = 0.8 x Dice(text) + 0.2 x learned same-cause probability, and the list is sorted by it, so the
+    screen never shows a lower number above a higher one. RMA-08927: all five are the same cause (outer-layer etch
+    residue); with the model off the old text order comes back on the Dice scale (results/20261201_similar_weights_v6.md)."""
     from rma_agent import similar_rank
-    monkeypatch.setenv("RMA_SIMILAR_MODEL", "off")
-    text = [i["rma_id"] for i in similar_cases("RMA-08927", limit=5)["items"]]
     monkeypatch.setenv("RMA_SIMILAR_MODEL", "models/similar_v6.json")
     items = similar_cases("RMA-08927", limit=5)["items"]
-    learned = [i["rma_id"] for i in items]
-    assert learned[0] == "RMA-08598" and "같은 Lot" in items[0]["basis"]
-    assert learned[1:] == [r for r in text if r != learned[0]][:4]
+    sims = [i["similarity"] for i in items]
+    assert sims == sorted(sims, reverse=True) and all(0 <= v <= 1 for v in sims)
+    assert {i["cause_code"] for i in items} == {"OL_ETCH_RESIDUE"}
     assert similar_rank.status() == "similar-lr-2026-12-01"
-    monkeypatch.setenv("RMA_SIMILAR_MODEL", "models/no_such_model.json")  # never stops: text order, reason in status
-    assert [i["rma_id"] for i in similar_cases("RMA-08927", limit=5)["items"]] == text
+    monkeypatch.setenv("RMA_SIMILAR_MODEL", "off")
+    plain = similar_cases("RMA-08927", limit=5)["items"]
+    assert [i["similarity"] for i in plain] == sorted((i["similarity"] for i in plain), reverse=True)
+    assert "FOREIGN_MATERIAL" in {i["cause_code"] for i in plain}  # text alone lets another cause in
+    assert round(similar_rank.dice(0.6), 2) == 0.75
+    monkeypatch.setenv("RMA_SIMILAR_MODEL", "models/no_such_model.json")  # never stops: Dice only, reason in status
+    assert [i["rma_id"] for i in similar_cases("RMA-08927", limit=5)["items"]] == [i["rma_id"] for i in plain]
     assert similar_rank.status().startswith("unavailable: FileNotFoundError")

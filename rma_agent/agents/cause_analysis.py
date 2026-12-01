@@ -328,8 +328,9 @@ def _text_bigrams(rma_id, text):
 @traceable(name="similar_cases", run_type="tool", process_inputs=_hide)
 def similar_case_items(masters, store, claim, limit=5):
     """Past approved cases for the screen: the same intake label first, ranked by text similarity (character-bigram
-    Jaccard of the whole intake text), most recent first on ties; with a known label, a learned model picks the first
-    place among the top 50 (rma_agent/similar_rank.py, same lot / equipment / age weighed with the text).
+    Jaccard of the whole intake text), most recent first on ties; the shown `similarity` and the final order are one
+    number: Dice of the text blended with a learned same-cause probability (same lot / equipment / age ...) when the
+    label is known (rma_agent/similar_rank.py).
     Without a symptom label every past case is a
     candidate. Filtering by label keeps boilerplate (greetings, requests, "Lot unknown") from pulling in cases of
     another symptom: same cause and label in the top 5 rose from 85.5% to 91.9% on 2026-10~ (chosen on 2026-08~09,
@@ -347,8 +348,9 @@ def similar_case_items(masters, store, claim, limit=5):
     lot_id = claim.get("lot_id")
     lot_equipment = {h["equipment_id"] for h in store.lot_process_history(lot_id)} if lot_id else set()
     ordered = [(score, case) for score, _, case in scored]
-    if labelled:  # the learned first pick (rma_agent/similar_rank.py); places 2.. keep the text order
-        ordered = similar_rank.first_pick(ordered, claim, lot_equipment, store.as_of)
+    # one number for order and screen: Dice of the text, blended with the learned same-cause probability when the
+    # label is known (rma_agent/similar_rank.py)
+    ordered = similar_rank.blended(ordered, claim, lot_equipment, store.as_of, model=None if labelled else False)
     chosen = [(case, round(score, 2)) for score, case in ordered[:limit]]
     actions = defaultdict(list)
     for a in store.corrective_actions({c.investigation_id for c, _ in chosen}):
