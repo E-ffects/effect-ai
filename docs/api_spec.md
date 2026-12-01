@@ -387,9 +387,9 @@ AI 서버(FastAPI)는 아래 함수만 호출한다. 에이전트 내부(LangGra
     "recurrence_check": {"status": "NOT_APPLICABLE", "corrective_action": null, "checks": null, "reason": "1순위 원인 외층 에칭 잔동에 대해 분석 시점까지 시행된 발생 원인 조치가 없습니다.", "suggestion": "신규", "same_lot_followup": false},
     "existing_issue": {"suggestion": "기존 불량 추가 반품", "investigation_id": "INV-26-0021", "base_rma_id": "RMA-08668", "cause_code": "OL_ETCH_RESIDUE", "cause_name": "외층 에칭 잔동", "certainty": "CONFIRMED", "decided_at": "2026-11-19T22:36:39+09:00", "match": "SAME_LOT", "where": "같은 Lot", "related_rma_ids": ["RMA-08668", "RMA-08598", "RMA-08556", "RMA-08555", "RMA-08553"], "related_count": 19, "original_rank": 1, "reason": "같은 Lot의 RMA-08668에 QA가 2026-11-19에 원인을 외층 에칭 잔동으로 확정했고, …"},
     "similar_cases": [
-      {"rma_id": "RMA-08486", "opened_at": "2026-11-05T10:32:14+09:00", "claim_date": "2026-11-05", "minor_code": "ELEC02", "minor_name": "쇼트", "cause_code": "OL_ETCH_RESIDUE", "cause_name": "외층 에칭 잔동", "process_id": "OL_ETCH", "equipment_id": "OLE-02", "certainty": "CONFIRMED", "similarity": 0.68, "basis": "같은 증상+같은 제품+같은 Lot+같은 고객+문장 유사", "past_action": null, "recurrence": false, "days_to_resolve": 14, "snippet": "[불량 통보] A01 P/N PCB-ECU6-A1 (Lot LT-01603) ICT·기능검사에서 인접 패턴 …", "corrective_actions": []},
-      {"rma_id": "RMA-00300", "opened_at": "2026-01-24T08:59:29+09:00", "claim_date": "2026-01-24", "minor_code": "ELEC02", "minor_name": "쇼트", "cause_code": "FOREIGN_MATERIAL", "cause_name": "공정 이물 혼입", "process_id": "SM", "equipment_id": null, "certainty": "PROBABLE", "similarity": 0.63, "basis": "같은 증상+같은 제품+문장 유사", "past_action": "인쇄실 청정도 관리 강화", "recurrence": false, "days_to_resolve": 72, "snippet": "긴급 품질 이슈 공유드립니다(A04). P/N PCB-ECU6-A1 (Lot LT-00170, D/C 245…", "corrective_actions": [{"category": "PROCESS_LOCAL", "description": "인쇄실 청정도 관리 강화", "implemented_at": "2026-04-14T08:41:16+09:00"}]},
-      {"rma_id": "RMA-08504", "opened_at": "2026-11-06T08:40:49+09:00", "claim_date": "2026-11-06", "minor_code": "ELEC02", "minor_name": "쇼트", "cause_code": "OL_ETCH_RESIDUE", "cause_name": "외층 에칭 잔동", "process_id": "OL_ETCH", "equipment_id": "OLE-02", "certainty": "CONFIRMED", "similarity": 0.62, "basis": "같은 증상+같은 제품+같은 Lot+같은 고객+문장 유사", "past_action": null, "recurrence": false, "days_to_resolve": 13, "snippet": "A01 품질보증팀입니다. 불량 발생 건 통보드립니다. P/N PCB-ECU6-A1 (Lot LT-01603,…", "corrective_actions": []}
+      {"rma_id": "RMA-08486", "opened_at": "2026-11-05T10:32:14+09:00", "claim_date": "2026-11-05", "minor_code": "ELEC02", "minor_name": "쇼트", "cause_code": "OL_ETCH_RESIDUE", "cause_name": "외층 에칭 잔동", "process_id": "OL_ETCH", "equipment_id": "OLE-02", "certainty": "CONFIRMED", "similarity": 0.84, "basis": "같은 증상+같은 제품+같은 Lot+같은 고객+문장 유사", "past_action": null, "recurrence": false, "days_to_resolve": 14, "snippet": "[불량 통보] A01 P/N PCB-ECU6-A1 (Lot LT-01603) ICT·기능검사에서 인접 패턴 …", "corrective_actions": []},
+      {"rma_id": "RMA-08504", "opened_at": "2026-11-06T08:40:49+09:00", "claim_date": "2026-11-06", "minor_code": "ELEC02", "minor_name": "쇼트", "cause_code": "OL_ETCH_RESIDUE", "cause_name": "외층 에칭 잔동", "process_id": "OL_ETCH", "equipment_id": "OLE-02", "certainty": "CONFIRMED", "similarity": 0.81, "basis": "같은 증상+같은 제품+같은 Lot+같은 고객+문장 유사", "past_action": null, "recurrence": false, "days_to_resolve": 13, "snippet": "A01 품질보증팀입니다. 불량 발생 건 통보드립니다. P/N PCB-ECU6-A1 (Lot LT-01603,…", "corrective_actions": []},
+      {"rma_id": "RMA-08555", "opened_at": "2026-11-08T08:52:41+09:00", "claim_date": "2026-11-08", "minor_code": "ELEC02", "minor_name": "쇼트", "cause_code": "OL_ETCH_RESIDUE", "cause_name": "외층 에칭 잔동", "process_id": "OL_ETCH", "equipment_id": "OLE-02", "certainty": "CONFIRMED", "similarity": 0.78, "basis": "같은 증상+같은 제품+같은 Lot+같은 고객+문장 유사", "past_action": null, "recurrence": false, "days_to_resolve": 11, "snippet": "긴급 품질 이슈 공유드립니다(A01). P/N PCB-ECU6-A1 (D/C 2643, 라벨 훼손으로 Lot…", "corrective_actions": []}
     ],
     "drafts": {
       "customer_reply": "A01 품질 담당자님, PCB-ECU6-A1 (Lot LT-01603) 쇼트 불량 통보 확인했습니다. 현재 외층 에칭 공정의 잔동을 유력 원인으로 보고 회수 시료 4pcs 분석을 진행합니다. 동일 Lot 재고는 출하 보류 후 E-Test 100% 재검 선별을 진행하며, 결과를 회신드리겠습니다.",
@@ -708,7 +708,7 @@ AI 서버(FastAPI)는 아래 함수만 호출한다. 에이전트 내부(LangGra
       "process_id": "OL_ETCH",
       "equipment_id": "OLE-02",
       "certainty": "CONFIRMED",
-      "similarity": 0.68,
+      "similarity": 0.84,
       "basis": "같은 증상+같은 제품+같은 Lot+같은 고객+문장 유사",
       "past_action": null,
       "recurrence": false,
@@ -720,11 +720,18 @@ AI 서버(FastAPI)는 아래 함수만 호출한다. 에이전트 내부(LangGra
 }
 ```
 `as_of` 이전에 **승인된** 사례만 나온다. 아직 원인이 정해지지 않은 접수는 나오지 않는다.
-순서는 **같은 접수 증상**의 과거 사례 중 접수 문장 유사도(`similarity`, 0~1, 글자 단위) 순이다. 같은 점수면 최근 사례가 먼저 나온다. 정보 부족·분류 불가 접수는 증상 구분 없이 찾는다.
+**순서와 `similarity`는 같은 숫자다**(2026-12-01부터). 같은 접수 증상의 과거 사례를 `similarity`가 높은 순으로 보여 준다. 같은 점수면 문장이 더 비슷한 사례가 먼저 나온다.
+
+`similarity = 0.8 × 접수 문장 Dice 유사도 + 0.2 × 같은 원인일 확률`
+
+- **Dice 유사도:** 두 접수 문장을 두 글자씩 잘라 `2 × 겹치는 조각 수 ÷ 두 문장 조각 수의 합`. 예전의 Jaccard(`겹치는 조각 ÷ 합친 조각`)와 순서가 같고 값이 읽기 쉽다(Jaccard 0.60 = Dice 0.75).
+- **같은 원인일 확률:** 문장 유사도, 같은 Lot, 이 Lot이 지난 설비, 같은 제품·고객·발견 단계, 경과일, 확정 여부로 학습한 로지스틱 회귀(`models/similar_v6.json`). 문장 유사도 상위 50건에만 섞는다.
+- 비율 0.2는 2026-09 검증으로 골랐다. 2026-05~12(매달 다시 학습) Hit@1 74.3% → 83.6%, Hit@5 94.2% → 95.6%. 유사 사례의 약 80%가 0.7 이상이다 (`results/20261201_similar_weights_v6.md`).
+- 정보 부족·분류 불가 접수는 증상 구분 없이 찾고, Dice 유사도만 쓴다. 학습 모델을 읽지 못하거나 끈 경우(`RMA_SIMILAR_MODEL=off`)도 Dice 유사도만 쓴다.
 
 | 필드 | 뜻 |
 |---|---|
-| `similarity` | 접수 문장 글자 유사도(0~1) |
+| `similarity` | 종합 유사도(0~1): 0.8 × 접수 문장 Dice 유사도 + 0.2 × 같은 원인일 확률. 이 값이 높은 순으로 나온다 |
 | `basis` | 판단 근거를 `+`로 이은 문자열. 순서대로 `같은 증상`, `같은 제품`, `같은 Lot` 또는 `같은 설비(설비)`, `같은 고객`, `문장 유사` 중 해당하는 것 |
 | `past_action` | 그 사례 조사의 발생 원인 대책(없으면 첫 대책, 분석 시점까지 정해진 것만). 없으면 `null` |
 | `recurrence` | 그 사례의 사건이 분석 시점까지 재발로 다시 열렸는가 |
