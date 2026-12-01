@@ -68,6 +68,14 @@ LEGAL_FORM = re.compile(r"(?:주식회사|유한회사|\(주\)|\(유\)|㈜)\s?[�
                         r"|[가-힣A-Za-z0-9&]+\s?(?:주식회사|유한회사|\(주\)|\(유\)|㈜)")
 
 
+# Process and symptom words the NER has read as names ("무연 솔더", "차동 임피던스가", "오동작이" in the dataset texts).
+# Words of the master tables (symptoms, causes, processes, escapes) are added at first use (_domain_terms).
+DOMAIN_TERMS = {"무연", "유연", "차동", "임피던스", "오동작", "솔더", "솔더마스크", "리플로", "플럭스", "비아", "도금", "에칭",
+                "브릿지", "보이드", "크랙", "쇼트", "숏트", "단선", "블리스터", "실크", "패드", "동박", "적층", "드릴",
+                "박리", "변색", "산화", "냉땜", "미납", "들뜸", "휨", "기포", "이물", "스크래치", "찍힘"}
+JOSA = ("으로", "에서", "에게", "까지", "부터", "이", "가", "은", "는", "을", "를", "의", "에", "도", "로", "와", "과", "만")
+
+
 class MaskingError(RuntimeError):
     """Masking could not run (model missing or failed). Callers must not send the original text."""
 
@@ -92,6 +100,38 @@ def set_customer_names(names):
         _names = None if names is None else sorted({n.strip() for n in names if n and len(n.strip()) >= 2},
                                                    key=len, reverse=True)
     clear_cache()
+
+
+_terms, _terms_lock = None, threading.Lock()
+
+
+def _domain_terms():
+    """DOMAIN_TERMS and the Korean words of the master tables (never names). Static list only if the DB is not there."""
+    global _terms
+    with _terms_lock:
+        if _terms is None:
+            words = set(DOMAIN_TERMS)
+            try:
+                from .agents.runtime import get_runtime
+                masters = get_runtime().masters
+                for table, fields in (("symptoms", ("minor_name", "major_name", "inclusion_rules", "exclusion_rules")),
+                                      ("causes", ("cause_name", "mechanism")), ("processes", ("process_name",)),
+                                      ("escapes", ("escape_name", "description"))):
+                    for row in masters[table].values():
+                        for f in fields:
+                            words.update(re.findall(r"[가-힣]{2,}", row.get(f) or ""))
+            except Exception as exc:
+                log.warning("master words for masking not loaded, built-in list only: %s", exc)
+            _terms = frozenset(words)
+        return _terms
+
+
+def _core(word):
+    """The word without a trailing particle: "임피던스가" -> "임피던스"."""
+    for josa in JOSA:
+        if word.endswith(josa) and len(word) - len(josa) >= 2:
+            return word[:-len(josa)]
+    return word
 
 
 def _customer_names():
@@ -213,24 +253,37 @@ def _unprotected(spans, text):
     return [s for s in spans if not any(s[0] < e and b < s[1] for b, e in protected)]
 
 
-def _plausible(span, text):
-    """Drop NER company spans that start inside a word ("보증" in "품질보증팀"); names keep particles after them."""
+def _starts_inside_word(span, text):
+    """A company span starting inside a word is not a company ("보증" in "품질보증팀")."""
     s, _, typ = span
-    return not (typ == "ORG" and s > 0 and "가" <= text[s - 1] <= "힣")
+    return typ == "ORG" and s > 0 and "가" <= text[s - 1] <= "힣"
 
 
-def _to_word_end(span, text):
-    """Extend a name or company span that stops inside a Korean word ("한빛" of "한빛전장", "홍길동" of "홍길동님")."""
+def _to_word(span, text):
+    """Extend a name or company span to the whole Korean word ("한빛" of "한빛전장", "피던스" of "임피던스가",
+    "홍길동" of "홍길동님"): masking a little more is safe, and the whole word can be checked against the domain words."""
     s, e, typ = span
     if typ in ("PERSON", "ORG"):
+        while s > 0 and "가" <= text[s - 1] <= "힣":
+            s -= 1
         while e < len(text) and "가" <= text[e] <= "힣":
             e += 1
     return s, e, typ
 
 
+def _domain_word(span, text):
+    """A name/company span made only of domain words, particles aside ("무연", "차동 임피던스가"). Exact match only, so a
+    name that merely starts like a word ("이상윤" vs "이상") is still masked."""
+    s, e, typ = span
+    words = text[s:e].split()
+    terms = _domain_terms()
+    # every word must be a domain word ("차동 임피던스가"); one unknown word (a name) keeps the span masked
+    return typ in ("PERSON", "ORG") and bool(words) and all(w in terms or _core(w) in terms for w in words)
+
+
 def embed_tag():
     """Part of the embedding cache key: vectors made from differently masked text are not reused."""
-    return "off" if mode() == "off" else f"{mode()}:{MODEL_REVISION[:8]}:2"
+    return "off" if mode() == "off" else f"{mode()}:{MODEL_REVISION[:8]}:3"
 
 
 def _replace(text, spans):
@@ -281,8 +334,10 @@ def mask_texts(texts):
         except Exception as exc:
             raise MaskingError(f"PII model failed: {exc}") from exc
         for (i, off, _), piece_spans in zip(pieces, found):
-            shifted = [_to_word_end((s + off, e + off, t), texts[i]) for s, e, t in piece_spans]
-            spans[i] += _unprotected([sp for sp in shifted if _plausible(sp, texts[i])], texts[i])
+            text = texts[i]
+            shifted = [(s + off, e + off, t) for s, e, t in piece_spans]
+            words = [_to_word(sp, text) for sp in shifted if not _starts_inside_word(sp, text)]
+            spans[i] += _unprotected([sp for sp in words if not _domain_word(sp, text)], text)
     with _cache_lock:
         if len(_cache) > CACHE_LIMIT:
             _cache.clear()

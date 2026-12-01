@@ -75,11 +75,26 @@ def test_ner_masks_whole_words(ner_on):
     assert "전장" not in out and "홍길동" not in out and "품질보증팀" in out
 
 
+@pytest.mark.parametrize("text", ["무연 솔더 프로파일 적용 중입니다.", "고주파 구간에서 차동 임피던스가 규격을 벗어납니다.",
+                                  "간헐적으로 오동작이 발생합니다."])
+def test_ner_keeps_domain_words(ner_on, text):
+    assert privacy.mask_text(text) == text
+
+
+def test_ner_still_masks_names_like_words(ner_on):
+    assert "이상윤" not in privacy.mask_text("담당 이상윤 책임에게 회신 바랍니다.")
+    assert "홍길동" not in privacy.mask_text("무연 솔더 담당 홍길동 책임입니다.")
+
+
 def test_ner_leaves_seed_texts_alone(ner_on):
     from rma_agent.agents.runtime import get_runtime
-    texts = [r[0] for r in get_runtime().conn.execute("select raw_text from rma_claim order by rma_id limit 300")]
+    conn = get_runtime().conn
+    texts = [r[0] for r in conn.execute("select raw_text from rma_claim order by rma_id limit 300")]
+    # plus the texts with words the NER once read as names; all 10,610 texts: 0 changed (results/20261201_pii_masking.md)
+    texts += [r[0] for r in conn.execute("""select raw_text from rma_claim where raw_text like '%무연%' or
+                                            raw_text like '%차동%' or raw_text like '%오동작%' limit 300""")]
     changed = [t for t, m in zip(texts, privacy.mask_texts(texts)) if t != m]
-    assert len(changed) <= 3, changed[:3]   # dataset texts have no personal data
+    assert not changed, changed[:3]   # dataset texts have no personal data
 
 
 def test_fails_closed_without_model(monkeypatch, tmp_path):
