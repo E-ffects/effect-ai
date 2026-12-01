@@ -38,13 +38,20 @@
 - 이미지 증가: onnxruntime 81 MB, tokenizers 10 MB, 모델 15 MB.
 
 ## 분류 정확도 (LLM, 같은 표본 120건)
-**아직 측정하지 못했다.** 2026-12-01 로컬 실행에서 OpenAI 키가 401로 거절돼 두 조건 모두 검색 판정으로 대체됐다.
-배포 전에 유효한 키로 다시 잰다(`evaluate_classify.py`가 `RMA_LLM`이 비어 있으면 복원하지 못하므로 명시한다).
+2026-10-01~, 소분류별 최대 6건 표본(114건), `gpt-5.4-mini`. 실패한 LLM 호출 0건.
 
-    RMA_LLM=openai:gpt-5.4-mini RMA_MASKING=off python -m rma_agent.evaluate_classify --llm 120 --no-save
-    RMA_LLM=openai:gpt-5.4-mini RMA_MASKING=on  python -m rma_agent.evaluate_classify --llm 120 --no-save
+| 조건 | LLM 정확도 | 정보 부족 정밀도 / 재현율 | 소요 |
+|---|---:|---:|---:|
+| 마스킹 끔 | 100.0% | 100.0% / 100.0% | 144초 |
+| **마스킹 켬** | **100.0%** | **100.0% / 100.0%** | 143초 |
 
-데이터셋 원문 300건 중 마스킹으로 바뀌는 건 1건 이하라(테스트 `test_ner_leaves_seed_texts_alone`) 큰 차이는 예상하지 않는다.
+- 데이터셋 원문에는 개인정보가 거의 없어(300건 중 바뀌는 것 1건 이하) 이 비교는 "마스킹이 분류를 해치지 않는다"까지만 보여준다.
+  개인정보가 섞인 원문에서의 분류 영향은 실제 메일 형식 합성 데이터로 따로 잰다.
+- 근거 구절 유지율은 이 스크립트가 재지 않는다.
+- 재현 명령(`evaluate_classify.py`는 `RMA_LLM`이 비어 있으면 복원하지 못하므로 명시한다):
+
+      RMA_LLM=openai:gpt-5.4-mini RMA_MASKING=off python -m rma_agent.evaluate_classify --llm 120 --no-save
+      RMA_LLM=openai:gpt-5.4-mini RMA_MASKING=on  python -m rma_agent.evaluate_classify --llm 120 --no-save
 
 ## 결론
 - 채택: 보호 목록 → 규칙(전화, 이메일, 사업자·주민번호, URL, 법인 표기 회사) → 고객사 사전 → atonlee int8 ONNX.
