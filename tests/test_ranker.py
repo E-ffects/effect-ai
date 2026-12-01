@@ -89,3 +89,21 @@ def test_analysis_reports_the_ranker(monkeypatch):
     cause_step = next(t for t in out["trace"] if t["agent"] == "CAUSE_ANALYSIS")
     assert "학습 모델(cause-lr-2026-09-01)로 재정렬" in cause_step["action"]
     assert out["result"]["cause_candidates"][0]["cause_code"] == "OL_ETCH_RESIDUE"
+
+
+def test_a_missing_model_file_does_not_stop_the_analysis(monkeypatch):
+    """2026-11-30: the deployment pointed at a model file that no longer existed and every analysis failed. Now the
+    analysis goes on in rule order (C) and says why: warning CAUSE_RANKER_UNAVAILABLE, /health cause_ranker."""
+    monkeypatch.setenv("RMA_CAUSE_RANKER", "models/no_such_ranker.json")
+    out = run_analysis("RMA-08927")
+    assert out["status"] in ("SUCCEEDED", "PARTIAL") and out["result"]["cause_candidates"]
+    assert "CAUSE_RANKER_UNAVAILABLE" in out["warnings"] and out["model_versions"]["cause_ranker"] is None
+    monkeypatch.setenv("RMA_CAUSE_RANKER", "off")
+    plain = run_analysis("RMA-08927")
+    assert [c["cause_code"] for c in out["result"]["cause_candidates"]] == \
+           [c["cause_code"] for c in plain["result"]["cause_candidates"]]  # same as ranker off
+    assert "CAUSE_RANKER_UNAVAILABLE" not in plain["warnings"]
+    monkeypatch.setenv("RMA_CAUSE_RANKER", "models/no_such_ranker.json")
+    assert ranker.status().startswith("unavailable: FileNotFoundError")
+    monkeypatch.setenv("RMA_CAUSE_RANKER", "models/cause_ranker_v6.json")
+    assert ranker.status() == "cause-lr-2026-09-01" and ranker.problem() is None

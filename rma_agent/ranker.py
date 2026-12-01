@@ -14,6 +14,7 @@ by the same function (features()).
 """
 import argparse
 import json
+import logging
 import math
 import os
 import sys
@@ -84,19 +85,51 @@ class Ranker:
         return [c for _, _, c in scored] + candidates[HEAD:]
 
 
-_active = {}
+_active, _problems = {}, {}
+log = logging.getLogger(__name__)
+
+
+def _setting():
+    from .agents.llm import _load_dotenv
+    _load_dotenv()
+    return os.environ.get("RMA_CAUSE_RANKER", "").strip()
 
 
 def active():
-    """Ranker from RMA_CAUSE_RANKER (environment or .env), or None (default: off). Loaded once per path."""
-    from .agents.llm import _load_dotenv
-    _load_dotenv()
-    setting = os.environ.get("RMA_CAUSE_RANKER", "").strip()
+    """Ranker from RMA_CAUSE_RANKER (environment or .env), or None (default: off). Loaded once per path.
+
+    The ranker only reorders C's top 3, so a model that cannot be loaded (wrong path, broken file) must not stop the
+    analysis: C's order is used, the reason is kept for problem() (analysis warning CAUSE_RANKER_UNAVAILABLE, /health).
+    On 2026-11-30 a path to a model file that no longer existed made every analysis fail."""
+    setting = _setting()
     if not setting or setting.lower() == "off":
         return None
     if setting not in _active:
-        _active[setting] = Ranker.load(setting)
+        try:
+            _active[setting] = Ranker.load(setting)
+        except Exception as exc:
+            _active[setting] = None
+            _problems[setting] = f"{type(exc).__name__}: {exc}"
+            log.warning("cause ranker %s not loaded, using rule order only: %s", setting, exc)
     return _active[setting]
+
+
+def status():
+    """For /health: "off", the loaded model's name, or "unavailable: <reason>"."""
+    setting = _setting()
+    if not setting or setting.lower() == "off":
+        return "off"
+    model = active()
+    return model.name if model else f"unavailable: {_problems.get(setting)}"
+
+
+def problem():
+    """Why the configured ranker could not be loaded, or None (off or loaded)."""
+    setting = _setting()
+    if not setting or setting.lower() == "off":
+        return None
+    active()
+    return _problems.get(setting)
 
 
 # ---------- training and checking (needs scikit-learn and the dataset)

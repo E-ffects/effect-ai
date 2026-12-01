@@ -39,6 +39,10 @@ pip install -r requirements.txt
 ```bash
 python3 -m pytest -q tests
 ```
+코드 프리징 제출용 압축(커밋된 코드만, `.env`·데이터·캐시 제외, 테스트 후 생성):
+```bash
+scripts/make_submission.sh "dist/[울산_1_2]_effect-ai.zip"
+```
 ```python
 from rma_agent import run_analysis
 out = run_analysis("RMA-08927")   # as_of 생략 시 분석 시작 시각. 반환 형식은 docs/api_spec.md 3-3
@@ -62,7 +66,7 @@ orchestrator ─┬─ QA: 분석 수준 ────┐
 - LLM에는 도구 결과(사실 JSON)만 주고, 출력에 사실에 없는 숫자가 있으면 버리고 템플릿 문장을 쓴다(`LLM_OUTPUT_REJECTED`).
 - LLM이 꺼져 있거나 키가 없으면 템플릿 문장으로 동작한다. 호출이 실패하면 상태가 `PARTIAL`, 경고가 `LLM_UNAVAILABLE`이고 순위·근거는 그대로다.
 - 원인 점수 = 0.40 × 같은 소분류 투표 + 0.35 × 같은 제품 최근 60일 사례 + 0.25 × 이 Lot의 공정·자재 신호.
-- 학습 재정렬(선택, 기본 꺼짐): `RMA_CAUSE_RANKER=models/cause_ranker_v6.json`이면 위 점수의 상위 3개 순서를 로지스틱 회귀(`rma_agent/ranker.py`)가 다시 정한다. 2026-10월 이후 원인@1 78.2% → 85.0%, 장비@1 89.7% → 97.9%, 원인@3 그대로(`results/20261120_cause_ranker_agent_v5.md`). 다시 학습: `python3 -m rma_agent.ranker train`.
+- 학습 재정렬(선택, 기본 꺼짐): `RMA_CAUSE_RANKER=models/cause_ranker_v6.json`이면 위 점수의 상위 3개 순서를 로지스틱 회귀(`rma_agent/ranker.py`)가 다시 정한다. 2026-10월 이후 원인@1 78.2% → 85.0%, 장비@1 89.7% → 97.9%, 원인@3 그대로(`results/20261120_cause_ranker_agent_v5.md`). 다시 학습: `python3 -m rma_agent.ranker train`. 설정한 모델 파일을 읽지 못하면(경로 오류 등) 분석을 멈추지 않고 규칙 순서로 계속하며, 경고 `CAUSE_RANKER_UNAVAILABLE`과 `/health`의 `cause_ranker`로 알린다.
 - 장비는 이 Lot이 실제로 지난 장비 중 신호가 가장 강한 것이다. 같은 공정을 여러 장비로 나눠 지났으면 나머지는 `other_equipment`에 둔다.
 
 ## 설정
@@ -95,8 +99,15 @@ orchestrator ─┬─ QA: 분석 수준 ────┐
 - 사건성 원인(과거 사례가 특정 장비·자재 Lot을 가리킴)인데 이 Lot에 신호도, 같은 장비·자재도 없으면 점수를 깎는다(0.8, 같은 장비만 지났으면 0.5). 값은 2026-07~09에서 고르고 2026-10 이후에 그대로 적용했다. 다른 사건 원인@1이 54.7% → 69.0%로 올랐다.
 - 약한 곳: 불량 미재현(ELEC04·DIM01, 분석 시작 시점엔 반송품 시험 결과가 없음), 오픈(ELEC01, 취급 스크래치와 재검 오처리처럼 단발 원인끼리 구분이 어려움), 정보 부족(INSUFFICIENT_INFO). 자세한 결과는 `results/`를 본다.
 
+## 에이전트 협업과 추가 판단 (v6, 2026-11-27 ~ 12-01)
+| 기능 | 내용 | 결과 |
+|---|---|---|
+| **QA 재검토 루프** | QA가 1순위 근거 부족을 지적하면 제조가 인접 Lot(같은 설비 ±2일·같은 자재 Lot)의 같은 증상 반품을 조사하고, 원인분석이 다시 매긴 뒤 QA가 재검토(1회). 기록은 5번 단계의 `substeps` | 원인@1 78.2% → **83.3%**, 장비@1 89.7% → 93.6% (`results/20261127_qa_recheck_v6.md`) |
+| **기존 불량 추가 반품** (`result.existing_issue`) | 같은 Lot·원인 공정의 같은 설비 ±2일·같은 자재 Lot에서 QA가 이미 원인을 판정한 반품이 있고, 그 원인이 후보 3순위 안이면 제안하고 1순위로 올림 | 정밀도 95.9%(같은 Lot 98.7%, 같은 설비 55.4%), 같은 Lot 재현율 99.0% (`results/20261130_existing_issue_v6.md`) |
+| **상태별 모순 방지** | Lot을 모르면 재고 보류 대신 Lot 정보를 요청, 증상이 미확정이면 재발 제안 없음 | 테스트로 고정 |
+
 ## 재발 판정과 후보 Lot (2026-11-19, v5)
-- **같은 Lot의 반품은 한 사건 (2026-11-30):** 재발 판정에 `same_lot_followup`(같은 Lot에서 이미 반품이 들어온 후속 반품이면 true)을 더했다. 정답 재발 반품 755건은 Lot 72개·사건 5개다. 사건 5/5, Lot 72.2%, 반품 82.0%를 찾는다. Lot 단위 정밀도 47.8% (`results/20261130_recurrence_lot_v6.md`).
+- **같은 Lot의 반품은 한 사건 (2026-11-30):** 재발 판정에 `same_lot_followup`을 더했다. 같은 Lot의 이전 반품이 분석 시점까지 재발로 확정됐을 때만 true(후속 반품)라서, 후속을 알림에서 빼도 그 Lot의 재발 알림이 빠지지 않는다 (`results/20261130_recurrence_lot_v6_confirmed.md`). 정답 재발 반품 755건은 Lot 72개·사건 5개다. 사건 5/5, Lot 72.2%, 반품 82.0%를 찾는다. Lot 단위 정밀도 47.8% (`results/20261130_recurrence_lot_v6.md`).
 - **재발 판정** (`result.recurrence_check`, QA 5단계): 1순위 원인에 시행된 발생 원인 조치와 Lot 생산 시점을 비교해 `RECURRENCE`, `PRE_ACTION_PRODUCT`, `PENDING_CAUSE_REVIEW`, `NOT_APPLICABLE` 중 하나를 낸다. 정답 `recurrence_review` 2,606건과 일치 90.1%, 재발 재현율 82.0%, 검토 대상이 아닌 반품까지 포함한 재발 정밀도 73.2%(분석 시점에 원인이 알려진 반품만 보면 81.1%) (`scripts/eval_recurrence.py`, `results/20261119_recurrence_v5.md`). 원인분석이 틀리면 재발 판정도 틀리므로, 1순위 원인이 이 Lot에 미친 근거(원인 공정의 조건 이탈, 조치하지 않은 설비의 이상, 자재)가 없으면 `PENDING_CAUSE_REVIEW`로 보낸다. 규칙은 2026-07~09에서 고르고 10월 이후로 확인했다.
 - **후보 Lot** (`result.candidate_lots`, 제조 6단계): 반품 Lot과 같은 생산 설비를 앞뒤 24시간 안에 썼거나 같은 자재 Lot을 쓴 다른 Lot, 공통점, 출하 여부, 반품 수. 적중률은 재지 않는다.
 
