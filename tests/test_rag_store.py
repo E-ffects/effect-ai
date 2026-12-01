@@ -5,6 +5,8 @@ docker run -d -p 5433:5432 -e POSTGRES_PASSWORD=localtest -e POSTGRES_DB=effect_
 RMA_TEST_PGVECTOR_URL=postgresql://postgres:localtest@localhost:5433/effect_rag pytest tests/test_rag_store.py
 """
 import os
+import uuid
+import zlib
 
 import numpy as np
 import pytest
@@ -19,7 +21,7 @@ class FakeEmbedder:
     def _one(self, text):
         v = np.zeros(rag.EMBED_DIM, dtype=np.float32)
         for g in rag._grams(text):
-            v[hash(g) % rag.EMBED_DIM] += 1
+            v[zlib.crc32(g.encode()) % rag.EMBED_DIM] += 1
         return v
 
     def embed_docs(self, texts):
@@ -54,7 +56,7 @@ def test_memory_is_the_default(monkeypatch):
 @pytest.mark.skipif(not PG, reason="set RMA_TEST_PGVECTOR_URL to a PostgreSQL with pgvector")
 def test_pgvector_gives_the_memory_results():
     emb = FakeEmbedder()
-    store = rag_store.PgVectorStore(PG, "pytest", rag.EMBED_MODEL, rag.EMBED_DIM)
+    store = rag_store.PgVectorStore(PG, f"pytest-{uuid.uuid4().hex[:8]}", rag.EMBED_MODEL, rag.EMBED_DIM)
     assert store.sync(DOCS, emb.embed_docs)[2] == len(DOCS)
     assert store.sync(DOCS, emb.embed_docs)[:2] == (0, 0)           # restart: nothing embedded again
     mem, pg = rag.RagIndex(DOCS, emb), rag.RagIndex(DOCS, emb, store)
@@ -66,3 +68,4 @@ def test_pgvector_gives_the_memory_results():
     assert all(DOCS[pg.pos[h["doc_id"]]].known_at <= "2026-02-15" for h in pg.search("에칭", as_of="2026-02-15", k=5))
     store.sync(DOCS[:3], emb.embed_docs)                             # documents removed from the DB leave the table
     assert store.count() == 3
+    store.sync([], emb.embed_docs)
