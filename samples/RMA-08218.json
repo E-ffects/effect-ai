@@ -1561,7 +1561,7 @@
      "process_id": "OL_IMG",
      "equipment_id": null,
      "certainty": "PROBABLE",
-     "similarity": 0.7,
+     "similarity": 0.78,
      "basis": "같은 증상+같은 제품+문장 유사",
      "past_action": "외층 컨베이어 가이드 롤러 교체 및 취급 표준 개정",
      "recurrence": false,
@@ -1586,7 +1586,7 @@
      "process_id": "OL_IMG",
      "equipment_id": "OLI-02",
      "certainty": "CONFIRMED",
-     "similarity": 0.68,
+     "similarity": 0.73,
      "basis": "같은 증상+같은 제품+같은 설비(OLI-02)+같은 고객+문장 유사",
      "past_action": "외층 컨베이어 가이드 롤러 교체 및 취급 표준 개정",
      "recurrence": false,
@@ -1606,41 +1606,6 @@
      ]
     },
     {
-     "rma_id": "RMA-03556",
-     "opened_at": "2026-06-25T08:31:49+09:00",
-     "claim_date": "2026-06-25",
-     "minor_code": "ELEC01",
-     "minor_name": "오픈(단선)",
-     "cause_code": "DESMEAR_INSUFFICIENT",
-     "cause_name": "디스미어 부족",
-     "process_id": "DESMEAR",
-     "equipment_id": "DSM-02",
-     "certainty": "CONFIRMED",
-     "similarity": 0.67,
-     "basis": "같은 증상+같은 제품+문장 유사",
-     "past_action": "DSM-02 과망간산 용액 교체 기준(처리 면적 1,500㎡) 적용",
-     "recurrence": true,
-     "days_to_resolve": 20,
-     "snippet": "안녕하세요, S05 품질팀입니다. P/N PCB-SSD8H-E3 (Lot LT-00967, D/C 2624)…",
-     "corrective_actions": [
-      {
-       "category": "PROCESS_EQUIPMENT",
-       "description": "DSM-02 과망간산 용액 교체 기준(처리 면적 1,500㎡) 적용",
-       "implemented_at": "2026-07-30T02:35:44+09:00"
-      },
-      {
-       "category": "SYSTEM",
-       "description": "PFMEA '디스미어 부족' 발생도·검출도 재평가, 유사 설비·제품 수평 전개",
-       "implemented_at": "2026-08-18T07:42:02+09:00"
-      },
-      {
-       "category": "INSPECTION",
-       "description": "해당 특성 샘플 시험 Lot별 실시로 환원",
-       "implemented_at": "2026-07-28T04:12:46+09:00"
-      }
-     ]
-    },
-    {
      "rma_id": "RMA-02278",
      "opened_at": "2026-05-13T15:56:22+09:00",
      "claim_date": "2026-05-13",
@@ -1651,7 +1616,7 @@
      "process_id": "OL_IMG",
      "equipment_id": "OLI-02",
      "certainty": "CONFIRMED",
-     "similarity": 0.64,
+     "similarity": 0.71,
      "basis": "같은 증상+같은 제품+같은 설비(OLI-02)+같은 고객+문장 유사",
      "past_action": "외층 컨베이어 가이드 롤러 교체 및 취급 표준 개정",
      "recurrence": false,
@@ -1671,37 +1636,62 @@
      ]
     },
     {
-     "rma_id": "RMA-04371",
-     "opened_at": "2026-07-16T08:47:09+09:00",
-     "claim_date": "2026-07-16",
+     "rma_id": "RMA-03358",
+     "opened_at": "2026-06-17T14:58:09+09:00",
+     "claim_date": "2026-06-17",
      "minor_code": "ELEC01",
      "minor_name": "오픈(단선)",
-     "cause_code": "DESMEAR_INSUFFICIENT",
-     "cause_name": "디스미어 부족",
-     "process_id": "DESMEAR",
-     "equipment_id": "DSM-02",
+     "cause_code": "HANDLING_SCRATCH",
+     "cause_name": "취급 스크래치",
+     "process_id": "OL_IMG",
+     "equipment_id": "OLI-02",
      "certainty": "CONFIRMED",
-     "similarity": 0.64,
-     "basis": "같은 증상+같은 제품+같은 고객+문장 유사",
-     "past_action": "DSM-02 과망간산 용액 교체 기준(처리 면적 1,500㎡) 적용",
-     "recurrence": true,
-     "days_to_resolve": 9,
-     "snippet": "S07 수입검사 담당입니다. P/N PCB-SSD8H-E3 (Lot LT-01010) 고객 신뢰성 시험(열충…",
+     "similarity": 0.71,
+     "basis": "같은 증상+같은 제품+같은 설비(OLI-02)+같은 고객+문장 유사",
+     "past_action": "외층 컨베이어 가이드 롤러 교체 및 취급 표준 개정",
+     "recurrence": false,
+     "days_to_resolve": 10,
+     "snippet": "[불량 통보] S07 P/N PCB-SSD8H-E3 (Lot LT-00800, D/C 2619) ICT·기능…",
      "corrective_actions": [
       {
-       "category": "PROCESS_EQUIPMENT",
-       "description": "DSM-02 과망간산 용액 교체 기준(처리 면적 1,500㎡) 적용",
-       "implemented_at": "2026-07-30T02:35:44+09:00"
+       "category": "INSPECTION",
+       "description": "AOI 레시피 변경 승인 절차 및 결함 검출력 검증 필수화",
+       "implemented_at": "2026-06-10T18:49:06+09:00"
       },
       {
-       "category": "SYSTEM",
-       "description": "PFMEA '디스미어 부족' 발생도·검출도 재평가, 유사 설비·제품 수평 전개",
-       "implemented_at": "2026-08-18T07:42:02+09:00"
-      },
+       "category": "PROCESS_EQUIPMENT",
+       "description": "외층 컨베이어 가이드 롤러 교체 및 취급 표준 개정",
+       "implemented_at": "2026-06-09T10:15:51+09:00"
+      }
+     ]
+    },
+    {
+     "rma_id": "RMA-03176",
+     "opened_at": "2026-06-10T08:44:54+09:00",
+     "claim_date": "2026-06-10",
+     "minor_code": "ELEC01",
+     "minor_name": "오픈(단선)",
+     "cause_code": "HANDLING_SCRATCH",
+     "cause_name": "취급 스크래치",
+     "process_id": "OL_IMG",
+     "equipment_id": "OLI-02",
+     "certainty": "CONFIRMED",
+     "similarity": 0.7,
+     "basis": "같은 증상+같은 제품+같은 설비(OLI-02)+같은 고객+문장 유사",
+     "past_action": "외층 컨베이어 가이드 롤러 교체 및 취급 표준 개정",
+     "recurrence": false,
+     "days_to_resolve": 14,
+     "snippet": "S07 수입검사 담당입니다. P/N PCB-SSD8H-E3 (Lot LT-00800, D/C 2619) IC…",
+     "corrective_actions": [
       {
        "category": "INSPECTION",
-       "description": "해당 특성 샘플 시험 Lot별 실시로 환원",
-       "implemented_at": "2026-07-28T04:12:46+09:00"
+       "description": "AOI 레시피 변경 승인 절차 및 결함 검출력 검증 필수화",
+       "implemented_at": "2026-06-10T18:49:06+09:00"
+      },
+      {
+       "category": "PROCESS_EQUIPMENT",
+       "description": "외층 컨베이어 가이드 롤러 교체 및 취급 표준 개정",
+       "implemented_at": "2026-06-09T10:15:51+09:00"
       }
      ]
     }
@@ -1726,19 +1716,14 @@
      ]
     },
     "service_action": {
-     "action_type": "REPLACEMENT_SHIPMENT",
-     "action_name": "대체품 출하",
+     "action_type": "SORTING_SUPPORT_AND_CREDIT",
+     "action_name": "선별 지원·대금 공제",
      "board_qty": 16,
-     "basis": "유사 사례 5건 중 2건이 대체품 출하",
+     "basis": "유사 사례 5건 중 4건이 선별 지원·대금 공제",
      "similar_case_count": 5,
-     "expected_days": 5,
-     "expected_days_basis": "유사 사례 처리 결정→실행 2건의 중앙값",
+     "expected_days": 6,
+     "expected_days_basis": "유사 사례 처리 결정→실행 4건의 중앙값",
      "alternatives": [
-      {
-       "action_type": "SORTING_SUPPORT_AND_CREDIT",
-       "action_name": "선별 지원·대금 공제",
-       "count": 2
-      },
       {
        "action_type": "CREDIT_NOTE",
        "action_name": "대금 공제",
