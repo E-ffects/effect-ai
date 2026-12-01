@@ -434,7 +434,7 @@ AI 서버(FastAPI)는 아래 함수만 호출한다. 에이전트 내부(LangGra
   - 점검: 2026-10월 이후 처리 기록이 있는 반품 3,319건에서 실제 처리와 68.0% 일치(같은 유력 원인의 과거 반품 기준은 67.2%, `scripts/eval_service_action.py`). 제안이며, 처리 결정은 CS가 한다
 - `cause_candidates[].score`: 0~1. 같은 응답 안의 순위 비교용이며, 확률이 아니다. 재검토 루프를 돌았으면 재검토 점수(원래 점수 + 인접 반품 비율 + 생산 기록 근거를 0~1로 다시 맞춘 값)다.
 - `trace`: 항상 7단계다. 재검토 루프를 돌면 그 과정은 5번 단계(QA) 안에 들어간다: 5번 `action`은 "후보별 근거 검토 → 제조 추가 조사 → 원인 재정렬 (1순위 유지) → 재검토, …"처럼 한 줄로 요약하고, `trace[4].substeps`에 4개 기록(QA 추가 조사 요청 → 제조 추가 조사 → 원인분석 재검토 순위 → QA 재검토)이 `step`, `agent`, `action`, `tools`, `llm_used`, `elapsed_ms`로 들어간다. 5번의 `elapsed_ms`는 하위 기록의 합이다. `progress.steps_total`은 7.
-- `model_versions.cause_ranker`: 원인 후보 학습 재정렬(WBS 4.12) 모델 이름, 꺼져 있으면 `null`(기본). 켜면 손으로 정한 점수의 상위 3개 안에서만 순서를 바꾸고, 그 3개의 `score`는 모델 확률이 된다. 필드와 모양은 같다(결과 `results/20261120_cause_ranker_agent_v5.md`).
+- `model_versions.cause_ranker`: 원인 후보 학습 재정렬(WBS 4.12) 모델 이름, 꺼져 있으면 `null`. 운영은 켜져 있고 `cause-lr-2026-12-01`(3~11월 학습, 2026-12-01 교체)이다. 손으로 정한 점수의 상위 3개 안에서만 순서를 바꾸고, 그 3개의 `score`는 모델 확률이 된다. 필드와 모양은 같다(결과 `results/20261120_cause_ranker_agent_v5.md`, 교체 근거 `results/20261201_retrain_v6.md`). 설정한 모델 파일을 읽지 못하면 분석을 멈추지 않고 규칙 순서로 계속하며 `cause_ranker`는 `null`, `warnings`에 `CAUSE_RANKER_UNAVAILABLE`이 들어간다.
 - `qa_review`: QA 에이전트의 판정(분석 전: 분석 수준·승인 필요 여부)과 검토(원인분석 후: 후보별 근거) 결과. `candidate_checks[].evidence_status`는 `SUFFICIENT`(확정에 필요한 근거 충분), `PARTIAL`(일부 있음, 예: 반송품 시험 대기), `INSUFFICIENT`(근거 부족). 기준은 원인별 필요 근거 규칙(`qa_causal_requirement`)이다.
 - `evidence[].type`: `SIMILAR_CASE`, `PROCESS_SIGNAL`, `EQUIPMENT_EVENT`, `INSPECTION`, `MATERIAL`, `SUPPLIER`, `NEIGHBOR_RETURNS`(재검토에서 찾은 인접 Lot 같은 증상 반품, `ref_id`는 가장 최근 반품), `PRIOR_QA_DECISION`(같은 생산 범위의 앞선 QA 원인 판정, `ref_id`는 그 반품. `existing_issue` 참고)
   - `SUPPLIER`: 이 Lot의 자재가 과거 확정 사례의 문제 자재와 같은 공급사·같은 종류의 다른 Lot이다. 참고 정보이며 점수와 QA 생산 근거에는 쓰지 않는다.
@@ -443,7 +443,7 @@ AI 서버(FastAPI)는 아래 함수만 호출한다. 에이전트 내부(LangGra
 - 단발 불량처럼 장비를 특정할 수 없으면 `equipment_id`는 `null`이다. 화면에는 "특정 불가(단발)"로 표시한다.
 - `drafts.improvement.*[].standard_action`: 기준 테이블의 표준 조치 원문. `action`은 제조 에이전트가 이 Lot 근거에 맞춰 구체화한 문장(LLM이 꺼져 있으면 표준 조치와 같다).
 - `trace[].llm_used`: 그 단계의 문장을 LLM이 썼으면 `true`. `model_versions.llm`이 `null`이면 LLM 없이 템플릿 문장이다.
-- `warnings`: `LLM_UNAVAILABLE`(LLM 호출 실패, 상태 `PARTIAL`, 템플릿 문장 사용), `LLM_OUTPUT_REJECTED`(LLM 문장에 근거에 없는 숫자가 있어 템플릿 사용), `NO_CONFIRMED_CASE`, `NO_LOT`, `MODE_A_NOT_READY`, `SYMPTOM_NOT_CONFIRMED`(접수 증상이 정보 부족·분류 불가. 원인 후보는 참고용이고, 고객 회신 초안은 원인 대신 재질의를 담는다).
+- `warnings`: `LLM_UNAVAILABLE`(LLM 호출 실패, 상태 `PARTIAL`, 템플릿 문장 사용), `LLM_OUTPUT_REJECTED`(LLM 문장에 근거에 없는 숫자가 있어 템플릿 사용), `NO_CONFIRMED_CASE`, `NO_LOT`, `MODE_A_NOT_READY`, `SYMPTOM_NOT_CONFIRMED`(접수 증상이 정보 부족·분류 불가. 원인 후보는 참고용이고, 고객 회신 초안은 원인 대신 재질의를 담는다), `CAUSE_RANKER_UNAVAILABLE`(학습 재정렬 모델을 읽지 못해 규칙 순서로 냄. 결과 모양은 같고 상태는 `SUCCEEDED`/`PARTIAL` 그대로).
 - `cause_candidates[].other_equipment`: 이 Lot이 같은 공정을 여러 장비로 나눠 지났을 때 나머지 장비 목록(신호 강한 순). 보통 빈 배열이다.
 - 자재 원인이면 `process_id`는 `"MATERIAL"`이고, `evidence`에 문제 자재 Lot이 들어간다.
 - 같은 원인이 한 번도 확정된 적이 없어서 근거가 될 과거 사례가 없으면, 후보는 비어 있고 `warnings`에 `NO_CONFIRMED_CASE`가 들어간다.
@@ -753,9 +753,20 @@ Spring이 승인·확정 결과를 DB에 저장한 **뒤에** 호출한다. AI�
 
 ### 3-6. `GET /health`
 ```json
-{"status": "ok", "db": "ok", "llm": "ok", "version": "0.1.0", "rules": "pcb-v6"}
+{"status": "ok", "db": "ok", "llm": "ok", "rag": "hybrid", "rag_store": "memory",
+ "cause_ranker": "cause-lr-2026-12-01", "similar_model": "similar-lr-2026-12-01", "version": "0.1.0", "rules": "pcb-v6"}
 ```
-`llm`이 `"down"`이면 분석 결과가 `PARTIAL`로 나온다.
+| 필드 | 값 |
+|---|---|
+| `status` | `ok` / `degraded`(DB 연결 실패) |
+| `db` | `ok` / `down` |
+| `llm` | `ok` / `off`(모델·키 미설정, 문장은 템플릿) |
+| `rag` | 챗봇 검색 색인: `hybrid`(임베딩+글자) / `pgvector`(벡터를 PostgreSQL에서 검색) / `lexical`(글자만) / `building`(서버 시작 직후 만드는 중) / `not_built` |
+| `rag_store` | 벡터 저장 위치: `memory`(기본) / `pgvector`(`RMA_RAG_STORE=pgvector`, 스키마 `ai_rag`) / `unavailable: 이유`(pgvector를 못 써 메모리로 대신함) / `not_built` |
+| `cause_ranker` | 원인 재정렬 모델 이름 / `off` / `unavailable: 이유`(규칙 순서로 분석) |
+| `similar_model` | 유사 사례 모델 이름 / `off` / `unavailable: 이유`(문장 유사도만) |
+
+`llm`이 `off`이거나 LLM 호출이 실패하면 분석 결과가 `PARTIAL`로 나온다. 모델·저장소를 못 쓰는 경우에도 분석과 챗봇은 멈추지 않으며, 여기서 이유를 확인한다.
 
 ### 3-7. `POST /triage`
 새 접수에는 `qa_triage`가 없어서 원인분석을 시작할 수 없다. 접수 분류(소분류)가 `symptom_assessment`에 저장된 뒤 이 API로 QA 판정안을 받는다(2026-11-20 팀 결정, Spring_API_v4 4-6).
@@ -905,12 +916,22 @@ AI 서버는 대화를 저장하지 않는다. Spring이 질문, 최근 대화(�
 | `OUT_OF_SCOPE` | 반품·품질과 관계없는 질문, 지시를 바꾸라는 요구. `evidence` 없음 |
 | `FALLBACK` | LLM이 꺼져 있거나 실패, 또는 근거에 없는 숫자를 씀. 같은 사실로 만든 템플릿 답변 (`warnings`: `LLM_UNAVAILABLE` / `LLM_OUTPUT_REJECTED`) |
 
-- **답을 만드는 순서:** 질문의 의도(`intent`: `CAUSE`, `EVIDENCE`, `SIMILAR`, `LOT`, `RECURRENCE`, `ACTION`, `REPLY`, `STATUS`, `SUMMARY`, `OTHER`)를 낱말로 정한다 → 그 의도에 필요한 문맥 부분만 사실로 뽑는다 → **RAG 검색**으로 과거 사례와 사내 기준 문서를 더한다(아래) → LLM이 그 사실만으로 2~4문장을 쓴다.
-- **RAG 검색 (`rma_agent/rag.py`):** 문서 약 1만 개. 승인된 과거 사례(증상·확정 원인·공정·설비·원문), 원인 기준표(메커니즘·필요 근거·QA 확정 기준·표준 조치·담당), 유출 기준표, 증상 정의(포함·제외 규칙), 대책, 조사. 점수 = 0.5 × 임베딩 유사도(OpenAI `text-embedding-3-small` 512차원) + 0.5 × 글자 점수(질문 글자쌍 포함률 + 설비·Lot 번호 일치). 문서마다 알려진 시각이 있어 `as_of`(분석 시작 시각, 패턴은 기간 끝) 이후 문서와 그 RMA 자신은 검색되지 않는다. 의도별로 찾는 문서가 다르다(근거 질문은 원인·유출 기준 + 사례, 처리방안은 대책·원인 기준, 유사 사례는 사례 + 대책). CS는 사례만, 원인·설비·Lot을 뺀 채로 받는다. 비교 결과 `results/20261127_rag_v5.md`. "그럼 2순위는?"처럼 의도가 없는 후속 질문은 직전 질문의 의도를 이어받는다.
+- **답을 만드는 순서:** 질문의 의도(`intent`: `CAUSE`, `EVIDENCE`, `SIMILAR`, `LOT`, `RECURRENCE`, `ACTION`, `REPLY`, `STATUS`, `SUMMARY`, `HELP`("뭐 할 수 있어?" 같은 사용 안내, 근거 없음), `OTHER`, 추가 조회를 했으면 아래 `LOOKUP_*`)를 낱말로 정한다 → 그 의도에 필요한 문맥 부분만 사실로 뽑는다 → **RAG 검색**으로 과거 사례와 사내 기준 문서를 더한다(아래) → LLM이 그 사실만으로 2~4문장을 쓴다.
+- **RAG 검색 (`rma_agent/rag.py`):** 문서 약 1만 개. 승인된 과거 사례(증상·확정 원인·공정·설비·원문), 원인 기준표(메커니즘·필요 근거·QA 확정 기준·표준 조치·담당), 유출 기준표, 증상 정의(포함·제외 규칙), 대책, 조사. 점수 = 0.5 × 임베딩 유사도(OpenAI `text-embedding-3-small` 512차원) + 0.5 × 글자 점수(질문 글자쌍 포함률 + 설비·Lot 번호 일치). 문서마다 알려진 시각이 있어 `as_of`(분석 시작 시각, 패턴은 기간 끝) 이후 문서와 그 RMA 자신은 검색되지 않는다. 의도별로 찾는 문서가 다르다(근거 질문은 원인·유출 기준 + 사례, 처리방안은 대책·원인 기준, 유사 사례는 사례 + 대책). CS는 사례만, 원인·설비·Lot을 뺀 채로 받는다. 비교 결과 `results/20261127_rag_v5.md`. 벡터는 AI 서버 메모리(기본)나 PostgreSQL pgvector(`ai_rag.rag_doc`, `RMA_RAG_STORE=pgvector`)에 두며 검색 결과는 같다(`results/20261201_rag_pgvector_v6.md`). "그럼 2순위는?"처럼 의도가 없는 후속 질문은 직전 질문의 의도를 이어받는다.
+- **추가 조회 (`rma_agent/agents/chat_tools.py`, 2026-12-01):** RMA 범위·`QUALITY`이고 분석이 있을 때, 분석 결과에 없는 질문이면 DB를 새로 조회해 답한다. 어떤 조회가 필요한지는 LLM이 1회 고르고(질문 40개에서 92.5%, 낱말 규칙 72.5%, `results/20261201_chat_tools_v6.md`), LLM이 꺼졌거나 실패하면 낱말 규칙으로 고른다. 조회는 분석 시점(`as_of`) 기준이라 이후 데이터는 보이지 않는다. CS는 조회하지 않는다.
+
+| `intent` | 조회 | 예시 질문 |
+|---|---|---|
+| `LOOKUP_SAME_LOT` | 같은 Lot의 다른 반품(건수, 그중 같은 증상, 최근 5건) | "같은 Lot에서 다른 반품 또 있어?" |
+| `LOOKUP_LINKED_LOTS` | 1순위 원인 기준으로 같은 설비(원인 공정 ±2일)나 같은 자재 Lot을 쓴 다른 Lot의 반품 | "같은 설비에서 비슷한 시기에 만든 것도 반품됐어?" |
+| `LOOKUP_CUSTOMER` | 같은 고객이 최근 90일에 보낸 같은 증상 반품 | "이 고객 최근에 같은 불량 또 보냈어?" |
+| `LOOKUP_CAUSE_HISTORY` | 1순위 원인의 과거 대책(시행일·내용)과 마지막 대책 시행 뒤 같은 원인으로 확정된 반품 수 | "이 원인 전에 어떻게 조치했고 효과 있었어?" |
+
+  조회한 반품은 `evidence`에 `type: "RMA"`로 앞에 붙는다(`label` 예 `"RMA-08905 (2026-11-19, 아직 원인 판정 전)"`). 응답 모양과 `status` 값은 같다.
 - **CS:** 원인·설비·공정·Lot은 문맥에 있어도 쓰지 않는다(Spring 필터에 더한 이중 차단). CS가 원인·근거·Lot·재발을 물으면 LLM 없이 정해진 안내 문구로 답한다. `evidence`는 `SIMILAR_CASE`, `RMA`만.
-- `evidence[].type`: `CAUSE_CANDIDATE`, `LOT`, `SIMILAR_CASE`(RMA 범위·검색된 과거 사례), `RMA`(패턴 근거), `KNOWLEDGE`(검색된 기준 문서, `rma_id`는 `null`, 예 `"원인 기준: 외층 에칭 잔동"`). 최대 5개. CS에는 `SIMILAR_CASE`만.
+- `evidence[].type`: `CAUSE_CANDIDATE`, `LOT`, `SIMILAR_CASE`(RMA 범위·검색된 과거 사례), `RMA`(패턴 근거, 추가 조회한 반품), `KNOWLEDGE`(검색된 기준 문서, `rma_id`는 `null`, 예 `"원인 기준: 외층 에칭 잔동"`). 최대 5개. CS에는 `SIMILAR_CASE`만.
 - `warnings`에 `RAG_NOT_READY`가 있으면 서버 시작 직후 색인을 만드는 중이라 검색 없이 답한 것이다(캐시가 있으면 약 3초).
-- 시간: 문맥만으로 답하므로 LLM 1회, 실측 1~3초. LLM 호출 제한 12초(재시도 없음), Spring 제한 20초.
+- 시간: 문맥만으로 답하면 LLM 1회, 실측 1~3초. RMA·`QUALITY` 질문은 조회 선택에 LLM 1회가 더해져 실측 3~4초. LLM 호출 제한 12초(재시도 없음), Spring 제한 20초.
 - 오류: `message` 비어 있음·1,000자 초과, `audience`·`scope` 값 오류, CS의 PATTERN 질문은 400 `INVALID_INPUT`.
 
 ---
