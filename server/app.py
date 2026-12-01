@@ -37,7 +37,7 @@ from rma_agent.errors import RmaAgentError
 log = logging.getLogger("rma_server")
 VERSION = "0.1.0"
 BASE = "/ai/v1"
-TIMEOUT_S = {"B": 30, "A": 90}      # spec 4: ANALYSIS_TIMEOUT
+TIMEOUT_S = {"B": 60, "A": 90}      # spec 4: ANALYSIS_TIMEOUT (B 30 -> 60 on 2026-12-01; Spring waits 75 s)
 POLL_AFTER_MS = 1000
 MAX_JOBS = 2000                     # finished jobs kept in memory; Spring stores results after polling
 ALGORITHMS = ["HS256", "HS384", "HS512"]

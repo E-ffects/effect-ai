@@ -29,6 +29,9 @@ from ..errors import AsOfInvalid, ClaimNotFound, InvalidInput, ServiceUnavailabl
 PROMPT_VERSION = "agents-0.4"
 RULES_VERSION = get_profile()["rules_version"]
 STEPS_TOTAL = 7   # the re-review loop is recorded inside step 5 (trace[4].substeps), so the screen keeps 7 steps
+# All LLM calls of one analysis share this many seconds (server limit 60 s, mode B): a slow LLM turns the rest of the
+# sentences into templates (PARTIAL, LLM_UNAVAILABLE) instead of losing the whole analysis to ANALYSIS_TIMEOUT.
+LLM_BUDGET_S = 50
 
 
 def rules_version():
@@ -421,7 +424,7 @@ def run_analysis(rma_id, as_of=None, mode="B", top_k=3, on_progress=None):
             on_progress(agent, n, STEPS_TOTAL)
 
     tracing = _tracing_on()
-    outcome = llm.Outcome()
+    outcome = llm.Outcome(budget_s=LLM_BUDGET_S)  # LLM sentences share this; ranking does not wait
     run_id = uuid.uuid4()
     started = time.perf_counter()
     state = GRAPH.invoke(

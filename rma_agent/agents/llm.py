@@ -10,7 +10,9 @@ Settings (environment or effect-ai/.env, never committed):
 write() returns None when the LLM is off, fails, or invents a number that is not in the facts.
 The caller then keeps its template sentence, so an LLM outage never changes ranking or evidence.
 """
+import contextvars
 import json
+import time
 import logging
 import os
 import re
@@ -27,6 +29,8 @@ BLOCKED_MODELS = {"gpt-6-astra", "gpt-6.1-sol", "gpt-6-sol", "gpt-5.5-pro"}  # n
 KEY_VARIABLE = {"openai": "OPENAI_API_KEY", "anthropic": "ANTHROPIC_API_KEY", "google_genai": "GOOGLE_API_KEY"}
 TIMEOUT_S = 30
 TASK_TIMEOUT_S = {"chat": 12}   # Spring waits 20 s for a chat answer (HttpAiClient.CHAT_TIMEOUT); no retry there
+MIN_LEFT_S = 3                  # with less time left in the analysis budget, keep the template instead of calling
+_call_limit = contextvars.ContextVar("llm_call_limit", default=None)  # (timeout_s, retries) for the next generate()
 
 SYSTEM = get_profile()["llm_system_prompt"]
 
@@ -82,8 +86,13 @@ def _chat_model(name, timeout=TIMEOUT_S, retries=1):
 
 def generate(task, instruction, facts, schema):
     """One structured call. Raises on any failure (tests replace this function)."""
+    limit = _call_limit.get()
     timeout = TASK_TIMEOUT_S.get(task)
-    model = (_chat_model(model_name(), timeout, 0) if timeout else _chat_model(model_name())).with_structured_output(schema)
+    if limit:  # what is left of the analysis budget (write() sets it)
+        model = _chat_model(model_name(), limit[0], limit[1])
+    else:
+        model = _chat_model(model_name(), timeout, 0) if timeout else _chat_model(model_name())
+    model = model.with_structured_output(schema)
     prompt = f"{instruction}\n\n사실(JSON):\n{json.dumps(facts, ensure_ascii=False, indent=1)}"
     result = model.invoke([("system", system_prompt()), ("user", prompt)], config={"run_name": f"llm_{task}"})
     return result.model_dump() if isinstance(result, BaseModel) else result
@@ -100,10 +109,24 @@ def invented_numbers(text, facts):
 
 
 class Outcome:
-    """What happened to the LLM calls of one analysis: used, failed (outage) or rejected (invented numbers)."""
+    """What happened to the LLM calls of one analysis: used, failed (outage or out of time) or rejected (invented
+    numbers). With budget_s, all LLM calls of the analysis share that many seconds: each call waits at most what is
+    left (no retry when that is less than two normal calls), and with under MIN_LEFT_S left the template is kept.
+    So a slow LLM costs sentences (status PARTIAL, LLM_UNAVAILABLE), never the whole analysis."""
 
-    def __init__(self):
+    def __init__(self, budget_s=None):
         self.n_used, self.failed, self.rejected = 0, False, False
+        self.deadline = time.monotonic() + budget_s if budget_s else None
+
+    def limit(self, task):
+        """(timeout_s, retries) for the next call, or None to skip it (out of time). No budget: the defaults."""
+        if self.deadline is None:
+            return ()
+        left = self.deadline - time.monotonic()
+        if left < MIN_LEFT_S:
+            return None
+        normal = TASK_TIMEOUT_S.get(task, TIMEOUT_S)
+        return (max(1, int(min(normal, left))), 1 if left >= 2 * normal else 0)
 
     @property
     def used(self):
@@ -114,12 +137,20 @@ def write(task, instruction, facts, schema, texts_of, outcome):
     """Run one LLM task. Returns the parsed dict, or None (caller keeps its template)."""
     if model_name() is None or outcome.failed:  # after one failure in this analysis, skip the rest
         return None
+    limit = outcome.limit(task)
+    if limit is None:  # the analysis budget is used up: keep the template
+        log.warning("LLM %s skipped: analysis time budget used up", task)
+        outcome.failed = True
+        return None
+    token = _call_limit.set(limit or None)
     try:
         result = generate(task, instruction, facts, schema)
     except Exception as exc:  # outage, timeout, bad output: keep the template
         log.warning("LLM %s failed: %s", task, exc)
         outcome.failed = True
         return None
+    finally:
+        _call_limit.reset(token)
     bad = [n for text in texts_of(result) for n in invented_numbers(text, facts)]
     if bad:
         log.warning("LLM %s rejected, numbers not in facts: %s", task, bad)

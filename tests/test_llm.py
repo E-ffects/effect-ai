@@ -72,3 +72,37 @@ def test_blocked_models(monkeypatch):
         monkeypatch.setenv("RMA_LLM", name)
         monkeypatch.setenv("OPENAI_API_KEY", "test")
         assert llm.model_name() is None
+
+
+def test_slow_llm_costs_sentences_not_the_analysis(llm_on):
+    """All LLM calls of one analysis share a time budget. Once it is used up the rest are templates: the analysis still
+    finishes (PARTIAL, LLM_UNAVAILABLE) with the same ranking, instead of failing on the server time limit."""
+    import time
+    from rma_agent.agents import graph
+    llm_on.setattr(llm, "generate", lambda *a: (_ for _ in ()).throw(RuntimeError("off")))
+    plain = run_analysis("RMA-08927")
+    seen = []
+
+    def slow(task, instruction, facts, schema):
+        seen.append((task, llm._call_limit.get()))
+        time.sleep(1.5)
+        return fake_ok(task, instruction, facts, schema)
+    llm_on.setattr(llm, "generate", slow)
+    llm_on.setattr(graph, "LLM_BUDGET_S", 4)  # first call fits, then less than MIN_LEFT_S (3 s) is left
+    started = time.monotonic()
+    out = run_analysis("RMA-08927")
+    assert time.monotonic() - started < 4 + 2
+    assert out["status"] == "PARTIAL" and "LLM_UNAVAILABLE" in out["warnings"]
+    assert len(seen) == 1 and seen[0][1][0] <= 4 and seen[0][1][1] == 0  # waits at most what is left, no retry
+    assert [c["cause_code"] for c in out["result"]["cause_candidates"]] == \
+           [c["cause_code"] for c in plain["result"]["cause_candidates"]]
+
+
+def test_reply_template_does_not_repeat_bulryang():
+    """'납 젖음 불량' ends with 불량: the template must not say '납 젖음 불량 불량 통보'."""
+    from rma_agent.agents import cs
+    claim = {"customer_id": "S02", "reported_part_no": "PCB-MEM10-D1", "lot_id": "LT-01275", "reported_lot_no": "LT-01275"}
+    review = {"candidate_checks": []}
+    text = cs.reply_draft(None, claim, {"minor_code": "SOLD01", "minor_name": "납 젖음 불량"}, [], review)
+    assert "불량 불량" not in text and "납 젖음 불량 통보 확인했습니다" in text
+    assert "쇼트 불량 통보 확인했습니다" in cs.reply_draft(None, claim, {"minor_code": "ELEC02", "minor_name": "쇼트"}, [], review)
