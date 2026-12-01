@@ -118,12 +118,33 @@ def evaluate(qs, scores=None):
     return {"n": n, "hit1": hit1 / n, "hit5": hit5 / n, "mrr": rr / n, "inc1": inc1 / inc_n if inc_n else None}
 
 
+def export(db, out, until, C=0.1):
+    """The served model (rma_agent/similar_rank.py): logistic regression on every labelled return before `until`."""
+    import json
+    from rma_agent import similar_rank
+    assert FEATS == similar_rank.FEATS and TOP == similar_rank.TOP
+    qs = [q for q in build(db, start="2026-01-01") if q["opened"] < until]
+    X, y = matrix(qs)
+    sc = StandardScaler().fit(X)
+    m = LogisticRegression(C=C, max_iter=3000).fit(sc.transform(X), y)
+    model = {"name": f"similar-lr-{until}", "features": FEATS, "mean": sc.mean_.tolist(), "scale": sc.scale_.tolist(),
+             "coef": m.coef_[0].tolist(), "intercept": float(m.intercept_[0]), "C": C, "top": TOP,
+             "trained_on": f"labelled returns opened < {until}", "n_queries": len(qs), "n_rows": int(len(y))}
+    Path(out).write_text(json.dumps(model, indent=1) + "\n", encoding="utf-8")
+    print(f"saved {out}: {model['name']}, {len(qs):,} returns, {len(y):,} rows")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--db", default=str(DEFAULT_DB))
     ap.add_argument("--out")
+    ap.add_argument("--export", help="train the served model on returns opened before --until and write it here")
+    ap.add_argument("--until", default="2026-12-01")
     a = ap.parse_args()
     started = time.time()
+    if a.export:
+        export(a.db, a.export, a.until)
+        return
     qs = build(a.db)
     tr = [q for q in qs if q["opened"] < "2026-09-01"]
     va = [q for q in qs if "2026-09-01" <= q["opened"] < "2026-10-01"]

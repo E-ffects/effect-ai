@@ -1736,6 +1736,25 @@
    },
    "similar_cases": [
     {
+     "rma_id": "RMA-08598",
+     "opened_at": "2026-11-10T08:55:45+09:00",
+     "claim_date": "2026-11-10",
+     "minor_code": "ELEC02",
+     "minor_name": "쇼트",
+     "cause_code": "OL_ETCH_RESIDUE",
+     "cause_name": "외층 에칭 잔동",
+     "process_id": "OL_ETCH",
+     "equipment_id": "OLE-02",
+     "certainty": "CONFIRMED",
+     "similarity": 0.47,
+     "basis": "같은 증상+같은 제품+같은 Lot+같은 고객+문장 유사",
+     "past_action": null,
+     "recurrence": false,
+     "days_to_resolve": 9,
+     "snippet": "A01 SMT 품질 담당입니다. P/N PCB-ECU6-A1 (Lot LT-01603, D/C 2643) I…",
+     "corrective_actions": []
+    },
+    {
      "rma_id": "RMA-08486",
      "opened_at": "2026-11-05T10:32:14+09:00",
      "claim_date": "2026-11-05",
@@ -1815,25 +1834,6 @@
      "recurrence": false,
      "days_to_resolve": 15,
      "snippet": "A02 SMT 품질 담당입니다. P/N PCB-ECU6-A1 (Lot LT-00417, D/C 2607) I…",
-     "corrective_actions": []
-    },
-    {
-     "rma_id": "RMA-08641",
-     "opened_at": "2026-11-11T08:43:59+09:00",
-     "claim_date": "2026-11-11",
-     "minor_code": "ELEC02",
-     "minor_name": "쇼트",
-     "cause_code": "OL_ETCH_RESIDUE",
-     "cause_name": "외층 에칭 잔동",
-     "process_id": "OL_ETCH",
-     "equipment_id": "OLE-02",
-     "certainty": "CONFIRMED",
-     "similarity": 0.59,
-     "basis": "같은 증상+같은 제품+같은 설비(OLE-02)+문장 유사",
-     "past_action": null,
-     "recurrence": false,
-     "days_to_resolve": 8,
-     "snippet": "안녕하세요, A03 품질팀입니다. P/N PCB-ECU6-A1 (Lot LT-01620, D/C 2644) …",
      "corrective_actions": []
     }
    ],

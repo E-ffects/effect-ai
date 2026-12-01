@@ -1798,6 +1798,41 @@
    },
    "similar_cases": [
     {
+     "rma_id": "RMA-05956",
+     "opened_at": "2026-08-25T08:39:51+09:00",
+     "claim_date": "2026-08-25",
+     "minor_code": "ELEC01",
+     "minor_name": "오픈(단선)",
+     "cause_code": "DESMEAR_INSUFFICIENT",
+     "cause_name": "디스미어 부족",
+     "process_id": "DESMEAR",
+     "equipment_id": "DSM-02",
+     "certainty": "CONFIRMED",
+     "similarity": 0.49,
+     "basis": "같은 증상+같은 제품+같은 Lot+같은 고객+문장 유사",
+     "past_action": "DSM-02 과망간산 용액 교체 기준(처리 면적 1,500㎡) 적용",
+     "recurrence": false,
+     "days_to_resolve": 9,
+     "snippet": "S07 SMT 품질 담당입니다. P/N PCB-SSD8H-E3 (Lot LT-00980) 차량·현장 회수품에…",
+     "corrective_actions": [
+      {
+       "category": "PROCESS_EQUIPMENT",
+       "description": "DSM-02 과망간산 용액 교체 기준(처리 면적 1,500㎡) 적용",
+       "implemented_at": "2026-07-30T02:35:44+09:00"
+      },
+      {
+       "category": "SYSTEM",
+       "description": "PFMEA '디스미어 부족' 발생도·검출도 재평가, 유사 설비·제품 수평 전개",
+       "implemented_at": "2026-08-18T07:42:02+09:00"
+      },
+      {
+       "category": "INSPECTION",
+       "description": "해당 특성 샘플 시험 Lot별 실시로 환원",
+       "implemented_at": "2026-07-28T04:12:46+09:00"
+      }
+     ]
+    },
+    {
      "rma_id": "RMA-03018",
      "opened_at": "2026-06-04T08:33:40+09:00",
      "claim_date": "2026-06-04",
@@ -1909,41 +1944,6 @@
        "category": "INSPECTION",
        "description": "재검 판정 수기 변경 금지·2인 확인 적용",
        "implemented_at": "2026-04-12T08:34:59+09:00"
-      }
-     ]
-    },
-    {
-     "rma_id": "RMA-05173",
-     "opened_at": "2026-07-31T08:56:55+09:00",
-     "claim_date": "2026-07-31",
-     "minor_code": "ELEC01",
-     "minor_name": "오픈(단선)",
-     "cause_code": "DESMEAR_INSUFFICIENT",
-     "cause_name": "디스미어 부족",
-     "process_id": "DESMEAR",
-     "equipment_id": "DSM-02",
-     "certainty": "CONFIRMED",
-     "similarity": 0.54,
-     "basis": "같은 증상+같은 제품+같은 설비(DSM-02)+문장 유사",
-     "past_action": "DSM-02 과망간산 용액 교체 기준(처리 면적 1,500㎡) 적용",
-     "recurrence": false,
-     "days_to_resolve": 19,
-     "snippet": "[불량 통보] S06 P/N PCB-SSD8H-E3 (Lot LT-00974, D/C 2624) ICT·기능…",
-     "corrective_actions": [
-      {
-       "category": "PROCESS_EQUIPMENT",
-       "description": "DSM-02 과망간산 용액 교체 기준(처리 면적 1,500㎡) 적용",
-       "implemented_at": "2026-07-30T02:35:44+09:00"
-      },
-      {
-       "category": "SYSTEM",
-       "description": "PFMEA '디스미어 부족' 발생도·검출도 재평가, 유사 설비·제품 수평 전개",
-       "implemented_at": "2026-08-18T07:42:02+09:00"
-      },
-      {
-       "category": "INSPECTION",
-       "description": "해당 특성 샘플 시험 Lot별 실시로 환원",
-       "implemented_at": "2026-07-28T04:12:46+09:00"
       }
      ]
     }

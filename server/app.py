@@ -354,8 +354,9 @@ def create_app(secret=..., runner=None):
             db = "down"
         llm = "ok" if model_name() else "off"   # off: no model or key configured, sentences use templates
         from rma_agent import rag
-        from rma_agent import ranker
+        from rma_agent import ranker, similar_rank
         return {"status": "ok" if db == "ok" else "degraded", "db": db, "llm": llm, "rag": rag.status(),
-                "cause_ranker": ranker.status(), "version": VERSION, "rules": RULES_VERSION}
+                "cause_ranker": ranker.status(), "similar_model": similar_rank.status(), "version": VERSION,
+                "rules": RULES_VERSION}
 
     return app

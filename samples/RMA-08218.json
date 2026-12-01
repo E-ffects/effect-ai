@@ -1551,6 +1551,31 @@
    "existing_issue": null,
    "similar_cases": [
     {
+     "rma_id": "RMA-02922",
+     "opened_at": "2026-05-30T08:54:20+09:00",
+     "claim_date": "2026-05-30",
+     "minor_code": "ELEC01",
+     "minor_name": "오픈(단선)",
+     "cause_code": "HANDLING_SCRATCH",
+     "cause_name": "취급 스크래치",
+     "process_id": "OL_IMG",
+     "equipment_id": null,
+     "certainty": "PROBABLE",
+     "similarity": 0.55,
+     "basis": "같은 증상+같은 제품+같은 고객+문장 유사",
+     "past_action": "외층 컨베이어 가이드 롤러 교체 및 취급 표준 개정",
+     "recurrence": false,
+     "days_to_resolve": 38,
+     "snippet": "S07 수입검사 담당입니다. P/N PCB-SSD8H-E3 (Lot LT-00888, D/C 2621) 고객…",
+     "corrective_actions": [
+      {
+       "category": "PROCESS_LOCAL",
+       "description": "외층 컨베이어 가이드 롤러 교체 및 취급 표준 개정",
+       "implemented_at": "2026-07-14T09:36:55+09:00"
+      }
+     ]
+    },
+    {
      "rma_id": "RMA-02429",
      "opened_at": "2026-05-17T08:34:08+09:00",
      "claim_date": "2026-05-17",
@@ -1669,41 +1694,6 @@
        "implemented_at": "2026-06-09T10:15:51+09:00"
       }
      ]
-    },
-    {
-     "rma_id": "RMA-04371",
-     "opened_at": "2026-07-16T08:47:09+09:00",
-     "claim_date": "2026-07-16",
-     "minor_code": "ELEC01",
-     "minor_name": "오픈(단선)",
-     "cause_code": "DESMEAR_INSUFFICIENT",
-     "cause_name": "디스미어 부족",
-     "process_id": "DESMEAR",
-     "equipment_id": "DSM-02",
-     "certainty": "CONFIRMED",
-     "similarity": 0.64,
-     "basis": "같은 증상+같은 제품+같은 고객+문장 유사",
-     "past_action": "DSM-02 과망간산 용액 교체 기준(처리 면적 1,500㎡) 적용",
-     "recurrence": true,
-     "days_to_resolve": 9,
-     "snippet": "S07 수입검사 담당입니다. P/N PCB-SSD8H-E3 (Lot LT-01010) 고객 신뢰성 시험(열충…",
-     "corrective_actions": [
-      {
-       "category": "PROCESS_EQUIPMENT",
-       "description": "DSM-02 과망간산 용액 교체 기준(처리 면적 1,500㎡) 적용",
-       "implemented_at": "2026-07-30T02:35:44+09:00"
-      },
-      {
-       "category": "SYSTEM",
-       "description": "PFMEA '디스미어 부족' 발생도·검출도 재평가, 유사 설비·제품 수평 전개",
-       "implemented_at": "2026-08-18T07:42:02+09:00"
-      },
-      {
-       "category": "INSPECTION",
-       "description": "해당 특성 샘플 시험 Lot별 실시로 환원",
-       "implemented_at": "2026-07-28T04:12:46+09:00"
-      }
-     ]
     }
    ],
    "drafts": {
@@ -1726,12 +1716,12 @@
      ]
     },
     "service_action": {
-     "action_type": "REPLACEMENT_SHIPMENT",
-     "action_name": "대체품 출하",
+     "action_type": "CREDIT_NOTE",
+     "action_name": "대금 공제",
      "board_qty": 16,
-     "basis": "유사 사례 5건 중 2건이 대체품 출하",
+     "basis": "유사 사례 5건 중 2건이 대금 공제",
      "similar_case_count": 5,
-     "expected_days": 5,
+     "expected_days": 6,
      "expected_days_basis": "유사 사례 처리 결정→실행 2건의 중앙값",
      "alternatives": [
       {
@@ -1740,8 +1730,8 @@
        "count": 2
       },
       {
-       "action_type": "CREDIT_NOTE",
-       "action_name": "대금 공제",
+       "action_type": "REPLACEMENT_SHIPMENT",
+       "action_name": "대체품 출하",
        "count": 1
       }
      ]

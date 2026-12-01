@@ -1691,6 +1691,31 @@
    "existing_issue": null,
    "similar_cases": [
     {
+     "rma_id": "RMA-03053",
+     "opened_at": "2026-06-05T08:55:15+09:00",
+     "claim_date": "2026-06-05",
+     "minor_code": "APPR02",
+     "minor_name": "동 노출·스크래치",
+     "cause_code": "HANDLING_SCRATCH",
+     "cause_name": "취급 스크래치",
+     "process_id": "OL_IMG",
+     "equipment_id": null,
+     "certainty": "PROBABLE",
+     "similarity": 0.51,
+     "basis": "같은 증상+같은 제품+문장 유사",
+     "past_action": "외층 컨베이어 가이드 롤러 교체 및 취급 표준 개정",
+     "recurrence": false,
+     "days_to_resolve": 32,
+     "snippet": "S06 SMT 품질 담당입니다. P/N PCB-SSD8H-E3 (D/C 2615, 라벨 훼손으로 Lot 번호…",
+     "corrective_actions": [
+      {
+       "category": "PROCESS_LOCAL",
+       "description": "외층 컨베이어 가이드 롤러 교체 및 취급 표준 개정",
+       "implemented_at": "2026-07-14T09:36:55+09:00"
+      }
+     ]
+    },
+    {
      "rma_id": "RMA-03405",
      "opened_at": "2026-06-19T08:37:41+09:00",
      "claim_date": "2026-06-19",
@@ -1809,36 +1834,6 @@
        "implemented_at": "2026-06-09T10:15:51+09:00"
       }
      ]
-    },
-    {
-     "rma_id": "RMA-02386",
-     "opened_at": "2026-05-16T08:29:41+09:00",
-     "claim_date": "2026-05-16",
-     "minor_code": "APPR02",
-     "minor_name": "동 노출·스크래치",
-     "cause_code": "HANDLING_SCRATCH",
-     "cause_name": "취급 스크래치",
-     "process_id": "OL_IMG",
-     "equipment_id": "OLI-02",
-     "certainty": "CONFIRMED",
-     "similarity": 0.56,
-     "basis": "같은 증상+같은 제품+같은 설비(OLI-02)+문장 유사",
-     "past_action": "외층 컨베이어 가이드 롤러 교체 및 취급 표준 개정",
-     "recurrence": false,
-     "days_to_resolve": 13,
-     "snippet": "S07 품질보증팀입니다. 불량 발생 건 통보드립니다. P/N PCB-SSD8H-E3 (Lot LT-00800…",
-     "corrective_actions": [
-      {
-       "category": "INSPECTION",
-       "description": "AOI 레시피 변경 승인 절차 및 결함 검출력 검증 필수화",
-       "implemented_at": "2026-06-10T18:49:06+09:00"
-      },
-      {
-       "category": "PROCESS_EQUIPMENT",
-       "description": "외층 컨베이어 가이드 롤러 교체 및 취급 표준 개정",
-       "implemented_at": "2026-06-09T10:15:51+09:00"
-      }
-     ]
     }
    ],
    "drafts": {
@@ -1864,11 +1859,17 @@
      "action_type": "SORTING_SUPPORT_AND_CREDIT",
      "action_name": "선별 지원·대금 공제",
      "board_qty": 4,
-     "basis": "유사 사례 5건 중 5건이 선별 지원·대금 공제",
+     "basis": "유사 사례 5건 중 4건이 선별 지원·대금 공제",
      "similar_case_count": 5,
      "expected_days": 7,
-     "expected_days_basis": "유사 사례 처리 결정→실행 5건의 중앙값",
-     "alternatives": []
+     "expected_days_basis": "유사 사례 처리 결정→실행 4건의 중앙값",
+     "alternatives": [
+      {
+       "action_type": "CREDIT_NOTE",
+       "action_name": "대금 공제",
+       "count": 1
+      }
+     ]
     }
    }
   },

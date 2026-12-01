@@ -1451,6 +1451,25 @@
    },
    "similar_cases": [
     {
+     "rma_id": "RMA-08563",
+     "opened_at": "2026-11-08T12:04:35+09:00",
+     "claim_date": "2026-11-08",
+     "minor_code": "SOLD03",
+     "minor_name": "패드 들뜸",
+     "cause_code": "CU_FOIL_PROFILE",
+     "cause_name": "동박 표면 처리 불량",
+     "process_id": "MATERIAL",
+     "equipment_id": null,
+     "certainty": "CONFIRMED",
+     "similarity": 0.48,
+     "basis": "같은 증상+같은 제품+같은 Lot+같은 고객+문장 유사",
+     "past_action": null,
+     "recurrence": false,
+     "days_to_resolve": 13,
+     "snippet": "A08 SMT 품질 담당입니다. P/N PCB-BMS4H-C2 (D/C 2644, 라벨 훼손으로 Lot 번호…",
+     "corrective_actions": []
+    },
+    {
      "rma_id": "RMA-08515",
      "opened_at": "2026-11-06T12:09:21+09:00",
      "claim_date": "2026-11-06",
@@ -1523,25 +1542,6 @@
      "past_action": null,
      "recurrence": false,
      "days_to_resolve": 13,
-     "snippet": "안녕하세요, A08 품질팀입니다. P/N PCB-BMS4H-C2 (Lot LT-01591, D/C 2643)…",
-     "corrective_actions": []
-    },
-    {
-     "rma_id": "RMA-08344",
-     "opened_at": "2026-10-30T16:42:17+09:00",
-     "claim_date": "2026-10-30",
-     "minor_code": "SOLD03",
-     "minor_name": "패드 들뜸",
-     "cause_code": "CU_FOIL_PROFILE",
-     "cause_name": "동박 표면 처리 불량",
-     "process_id": "MATERIAL",
-     "equipment_id": null,
-     "certainty": "CONFIRMED",
-     "similarity": 0.56,
-     "basis": "같은 증상+같은 제품+같은 고객+문장 유사",
-     "past_action": null,
-     "recurrence": false,
-     "days_to_resolve": 22,
      "snippet": "안녕하세요, A08 품질팀입니다. P/N PCB-BMS4H-C2 (Lot LT-01591, D/C 2643)…",
      "corrective_actions": []
     }
