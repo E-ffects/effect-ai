@@ -37,10 +37,10 @@ FEATS = ["jaccard", "jaccard_rank", "same_spec", "same_lot", "same_customer", "s
          "log_days", "confirmed"]
 
 
-def build(db):
+def build(db, start="2026-06-01"):
     conn = connect(db)
     lib, inv_kind, tr = CaseLibrary(conn), kinds(conn), truth(conn)
-    rows = conn.execute("select rma_id, opened_at from rma_claim where opened_at >= '2026-06-01' order by opened_at").fetchall()
+    rows = conn.execute("select rma_id, opened_at from rma_claim where opened_at >= ? order by opened_at", (start,)).fetchall()
     queries = []
     for rma_id, opened in rows:
         t = tr.get(rma_id)
