@@ -200,7 +200,7 @@ class RagIndex:
     def attach_embeddings(self):
         """Embed the documents in memory (customer text masked); until this ends, or if it fails, search is character only."""
         try:
-            self.matrix = _normalise(self.embedder.embed_docs([d.text for d in self.docs], private=private_parts(self.docs)))
+            self.matrix = _normalise(embed_function(self.embedder, self.docs)([d.text for d in self.docs]))
         except Exception as exc:  # no key / outage / masking unavailable: character search only
             log.warning("RAG embeddings unavailable, character search only: %s", exc)
 
@@ -302,9 +302,13 @@ def get_index(build_if_missing=True):
     return index
 
 
-def private_parts(docs):
-    """{document text: customer text inside it} for Embedder.embed_docs (that part is masked before sending)."""
-    return {d.text: d.private for d in docs if d.private}
+def embed_function(embedder, docs):
+    """texts -> vectors for these docs; with the OpenAI Embedder the customer text inside each document is masked
+    before it is sent (Embedder.embed_docs private=). Test embedders that send nothing are called as they are."""
+    if not isinstance(embedder, Embedder):
+        return embedder.embed_docs
+    private = {d.text: d.private for d in docs if d.private}
+    return lambda texts: embedder.embed_docs(texts, private=private)
 
 
 def _open_store(docs, embedder, corpus):
@@ -317,10 +321,7 @@ def _open_store(docs, embedder, corpus):
     try:
         # the masking version is part of the stored text hash: vectors made from differently masked text are redone
         store = rag_store.PgVectorStore(rag_store.url(), corpus, f"{EMBED_MODEL}|{privacy.embed_tag()}", EMBED_DIM)
-        private = private_parts(docs)
-        embed = (lambda texts: embedder.embed_docs(texts, private=private)) if isinstance(embedder, Embedder) \
-            else embedder.embed_docs
-        added, deleted, total = store.sync(docs, embed)
+        added, deleted, total = store.sync(docs, embed_function(embedder, docs))
         log.info("RAG pgvector: %d documents (%d embedded or changed, %d removed)", total, added, deleted)
         return store
     except Exception as exc:

@@ -116,3 +116,36 @@ def test_embedding_requests(monkeypatch, tmp_path):
     rag.RagIndex([doc], embedder)          # cached by the original text: nothing sent again
     assert len(requests) == 1
     assert np.allclose(embedder.embed_docs([doc.text])[0], [1.0, 0.0])
+
+
+def test_pgvector_sync_requests(monkeypatch, tmp_path):
+    """RMA_RAG_STORE=pgvector embeds through the same masking, and the masking version is in the stored text hash."""
+    from rma_agent import rag_store
+    if all((privacy.model_dir() / n).exists() for n in privacy.MODEL_FILES):
+        monkeypatch.setenv("RMA_MASKING", "on")
+    privacy.clear_cache()
+    requests, stores = [], []
+
+    class FakeClient:
+        def embed_documents(self, texts):
+            requests.extend(texts)
+            return [[1.0, 0.0] for _ in texts]
+
+    class FakeStore:
+        def __init__(self, dsn, corpus, model, dim):
+            self.model = model
+            stores.append(self)
+
+        def sync(self, docs, embed_texts):
+            embed_texts([d.text for d in docs])
+            return len(docs), 0, len(docs)
+    monkeypatch.setattr(rag_store, "setting", lambda: "pgvector")
+    monkeypatch.setattr(rag_store, "url", lambda: "postgresql://fake")
+    monkeypatch.setattr(rag_store, "PgVectorStore", FakeStore)
+    embedder = rag.Embedder(tmp_path / "cache.npz")
+    monkeypatch.setattr(embedder, "_client", lambda: FakeClient())
+    raw = "ICT에서 숏트 불량" + CONTACT
+    doc = rag.Doc("CASE:RMA-1", "CASE", "2026-01-01", f"숏트 반품 사례.\n고객 원문: {raw}", private=raw)
+    assert rag._open_store([doc], embedder, "test") is stores[0]
+    assert_clean(requests)
+    assert privacy.embed_tag() in stores[0].model
