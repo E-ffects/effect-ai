@@ -15,6 +15,8 @@ CS: only CASE documents, returned without cause / equipment / process / Lot (the
 
 Embeddings: OpenAI text-embedding-3-small, 512 dimensions, cached in data/rag/<db>.npz by document text hash, so a
 refresh embeds only new or changed documents (about 10,000 documents: one-time cost under 0.1 USD).
+Vectors: in this process's memory (default) or in PostgreSQL with RMA_RAG_STORE=pgvector (rma_agent/rag_store.py,
+same results, shared by every server, nothing re-embedded after a restart).
 Settings: RMA_RAG_EMBEDDING=off turns embeddings off (character search only). RMA_RAG_CACHE: cache folder (default
 data/rag; in the container use a writable volume, otherwise the index is re-embedded at every start).
 """
@@ -175,13 +177,16 @@ def _normalise(m):
 
 
 class RagIndex:
-    def __init__(self, docs, embedder=None):
+    def __init__(self, docs, embedder=None, store=None):
+        """store: a rag_store.PgVectorStore already synced with docs (vectors in PostgreSQL), else vectors in memory."""
         self.docs = docs
         self.grams = [_grams(d.text) for d in docs]
         self.idents = [_idents(d.text) for d in docs]
+        self.pos = {d.doc_id: i for i, d in enumerate(docs)}
         self.embedder = embedder
+        self.store = store if embedder is not None else None
         self.matrix = None
-        if embedder is not None:
+        if embedder is not None and self.store is None:
             try:
                 self.matrix = _normalise(embedder.embed_docs([d.text for d in docs]))
             except Exception as exc:  # no key / outage: character search only
@@ -189,7 +194,7 @@ class RagIndex:
 
     @property
     def mode(self):
-        return "hybrid" if self.matrix is not None else "lexical"
+        return "pgvector" if self.store is not None else "hybrid" if self.matrix is not None else "lexical"
 
     def search(self, query, as_of=None, audience="QUALITY", types=None, k=4, exclude_rma=None, intake_label=None,
                query_vector=None, w_embed=None):
@@ -207,7 +212,14 @@ class RagIndex:
         lexical = np.array([len(q & self.grams[i]) / (len(q) or 1) + (IDENT_BONUS * len(q_ids & self.idents[i]) / len(q_ids)
                                                                     if q_ids else 0) for i in keep], dtype=np.float32)
         score = lexical
-        if self.matrix is not None:
+        if self.store is not None:
+            try:
+                vec = query_vector if query_vector is not None else self.embedder.embed_query(query)
+                return self._finish(self._store_score(vec, keep, lexical, allowed, as_of, exclude_rma, intake_label,
+                                                      w_embed), keep, k, as_of, audience)
+            except Exception as exc:
+                log.warning("RAG pgvector search failed, character search only: %s", exc)
+        elif self.matrix is not None:
             try:
                 vec = query_vector if query_vector is not None else self.embedder.embed_query(query)
                 vec = vec / (np.linalg.norm(vec) or 1)
@@ -215,7 +227,24 @@ class RagIndex:
                 score = w * (self.matrix[keep] @ vec) + (1 - w) * lexical
             except Exception as exc:
                 log.warning("RAG query embedding failed, character search only: %s", exc)
-        top = np.argsort(-score, kind="stable")[:k]
+        return self._finish(score, keep, k, as_of, audience)
+
+    def _store_score(self, vec, keep, lexical, types, as_of, exclude_rma, intake_label, w_embed):
+        """Hybrid score from pgvector: exact on the nearest-by-vector and best-by-characters candidates, -inf elsewhere."""
+        from .rag_store import CANDIDATES
+        cos = self.store.nearest(vec, types, as_of, exclude_rma, intake_label, CANDIDATES)
+        by_chars = [self.docs[keep[j]].doc_id for j in np.argsort(-lexical, kind="stable")[:CANDIDATES]]
+        cos.update(self.store.cosine(vec, [d for d in by_chars if d not in cos]))
+        w = W_EMBED if w_embed is None else w_embed
+        score = np.full(len(keep), -np.inf, dtype=np.float32)
+        for j, i in enumerate(keep):
+            c = cos.get(self.docs[i].doc_id)
+            if c is not None:
+                score[j] = w * c + (1 - w) * lexical[j]
+        return score
+
+    def _finish(self, score, keep, k, as_of, audience):
+        top = [j for j in np.argsort(-score, kind="stable")[:k] if np.isfinite(score[j])]
         out = []
         for j in top:
             d = self.docs[keep[j]]
@@ -230,7 +259,7 @@ class RagIndex:
         return out
 
 
-_index, _lock, _building = None, threading.Lock(), False
+_index, _lock, _building, _store_problem = None, threading.Lock(), False, None
 
 
 def get_index(build_if_missing=True):
@@ -245,9 +274,42 @@ def get_index(build_if_missing=True):
             name = "pg" if os.environ.get("RMA_DATABASE_URL") else Path(os.environ.get("RMA_DB") or DEFAULT_DB).stem
             embedder = None if os.environ.get("RMA_RAG_EMBEDDING", "").lower() == "off" else \
                 Embedder(CACHE_DIR / f"{name}_{EMBED_MODEL}_{EMBED_DIM}.npz")
-            _index = RagIndex(docs, embedder)
+            _index = RagIndex(docs, embedder, _open_store(docs, embedder, name))
             log.info("RAG index: %d documents, %s", len(docs), _index.mode)
         return _index
+
+
+def _open_store(docs, embedder, corpus):
+    """The pgvector store synced with docs when RMA_RAG_STORE=pgvector, else None (memory). Never raises."""
+    global _store_problem
+    from . import rag_store
+    _store_problem = None
+    if rag_store.setting() != "pgvector" or embedder is None:
+        return None
+    try:
+        store = rag_store.PgVectorStore(rag_store.url(), corpus, EMBED_MODEL, EMBED_DIM)
+        added, deleted, total = store.sync(docs, embedder.embed_docs)
+        log.info("RAG pgvector: %d documents (%d embedded or changed, %d removed)", total, added, deleted)
+        return store
+    except Exception as exc:
+        _store_problem = f"{type(exc).__name__}: {exc}"
+        log.warning("RAG pgvector store not used, vectors in memory: %s", exc)
+        return None
+
+
+def store_status():
+    """For /health: "memory", "pgvector" or "unavailable: <reason>" (then vectors are in memory)."""
+    from . import rag_store
+    if rag_store.setting() != "pgvector":
+        return "memory"
+    if _store_problem:
+        return f"unavailable: {_store_problem}"
+    return "pgvector" if _index is not None and _index.store is not None else "not_built"
+
+
+def store_problem():
+    """Why RMA_RAG_STORE=pgvector is not in use, or None."""
+    return _store_problem
 
 
 def reset():
