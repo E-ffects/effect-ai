@@ -11,6 +11,7 @@ Equipment is the one this lot actually went through (the step with the strongest
 process on several machines; the others are listed in other_equipment), given only when the lot shows a signal there or the
 cause usually has a specific equipment in past cases (otherwise null = sporadic, not attributable).
 """
+import logging
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta
 
@@ -18,11 +19,13 @@ from langsmith import traceable
 from pydantic import BaseModel
 
 from . import llm, manufacturing
-from .. import similar_rank
+from .. import privacy, similar_rank
 
 from ..asof import process_token
 from ..tools.inspection import tested_at
 from ..tools.names import certainty_name, event_name, item_name, josa
+
+log = logging.getLogger(__name__)
 
 RECENT_DAYS = 60
 W_VOTE, W_RECENT, W_SIGNAL = 0.40, 0.35, 0.25
@@ -405,10 +408,16 @@ EXPLAIN = """원인 후보마다 설명을 2~3문장으로 써라.
 
 def explain_with_llm(candidates, claim, classification, outcome):
     """Replace template explanations with LLM sentences (same facts). Keeps templates on failure."""
-    if not candidates:
+    if not candidates or llm.model_name() is None:
+        return
+    try:  # phrases of the customer's text go to the LLM masked (rma_agent/privacy.py)
+        spans = privacy.mask_texts(classification.get("evidence_spans") or [])
+    except privacy.MaskingError as exc:
+        log.error("explanations: customer text not masked, templates kept: %s", exc)
+        outcome.masking_failed = True
         return
     facts = {"반품": {"고객": claim["customer_id"], "제품": claim.get("reported_part_no"), "Lot": claim.get("lot_id"),
-                    "불량 형태": classification.get("minor_name"), "원문 근거": classification.get("evidence_spans")},
+                    "불량 형태": classification.get("minor_name"), "원문 근거": spans},
              "원인 후보": [{"rank": c["rank"], "cause_code": c["cause_code"], "원인": c["cause_name"],
                         "공정": c["process_name"], "장비": c["equipment_id"] or "특정 불가", "점수": c["score"],
                         "근거": [e["summary"] for e in c["evidence"]]} for c in candidates]}
