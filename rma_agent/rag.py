@@ -31,6 +31,8 @@ from pathlib import Path
 
 import numpy as np
 
+from . import privacy
+
 log = logging.getLogger(__name__)
 EMBED_MODEL = "text-embedding-3-small"
 EMBED_DIM = 512
@@ -52,6 +54,7 @@ class Doc:
     meta: dict = field(default_factory=dict)
     rma_id: str | None = None
     intake_label: str | None = None
+    private: str | None = None       # customer text inside `text`; masked before the text is embedded
 
 
 _IDENT = re.compile(r"[A-Za-z]{2,}[A-Za-z0-9_]*-[A-Za-z0-9-]+")   # OLE-02, LT-01603, RMA-08927, INV-26-0020
@@ -79,7 +82,8 @@ def build_docs(conn, masters, library):
         text = (f"{minor} 반품 사례. 확정 원인 {cause.get('cause_name', c.cause_code)} ({pname(cause.get('process_id'))}, "
                 f"설비 {c.equipment_id or '특정 불가'}). 제품 {c.spec_id}, 검출 단계 {c.detection_stage}, Lot {c.lot_id or '미상'}.\n"
                 f"고객 원문: {c.raw_text[:300]}")
-        docs.append(Doc(f"CASE:{c.rma_id}", "CASE", c.applied_at, text, rma_id=c.rma_id, intake_label=c.intake_label, meta={
+        docs.append(Doc(f"CASE:{c.rma_id}", "CASE", c.applied_at, text, rma_id=c.rma_id, intake_label=c.intake_label,
+                        private=c.raw_text[:300], meta={
             "rma_id": c.rma_id, "접수일": c.opened_at[:10], "증상": minor, "제품": c.spec_id,
             "원문": c.raw_text[:200], "원인": cause.get("cause_name", c.cause_code), "공정": pname(cause.get("process_id")),
             "설비": c.equipment_id, "확정 여부": {"CONFIRMED": "확정", "PROBABLE": "추정"}.get(c.certainty, c.certainty),
@@ -140,7 +144,7 @@ class Embedder:
 
     @staticmethod
     def key(text):
-        return hashlib.sha1(f"{EMBED_MODEL}:{EMBED_DIM}:{text}".encode()).hexdigest()
+        return hashlib.sha1(f"{EMBED_MODEL}:{EMBED_DIM}:{privacy.embed_tag()}:{text}".encode()).hexdigest()
 
     def _client(self):
         from .agents.llm import _load_dotenv
@@ -150,13 +154,17 @@ class Embedder:
         from langchain_openai import OpenAIEmbeddings
         return OpenAIEmbeddings(model=EMBED_MODEL, dimensions=EMBED_DIM, timeout=20, max_retries=1)
 
-    def embed_docs(self, texts):
+    def embed_docs(self, texts, private=None):
+        """Vectors for texts. private: {text: customer-text part of it}. Only texts not in the cache are sent, and
+        their customer-text part is masked first (privacy.mask_texts); a masking failure raises (nothing is sent)."""
         missing = list(dict.fromkeys(t for t in texts if self.key(t) not in self.vectors))
         if missing:
             client = self._client()
+            parts = [(private or {}).get(t) for t in missing]
+            masked = iter(privacy.mask_texts([p for p in parts if p]))
+            sent = [t.replace(p, next(masked)) if p else t for t, p in zip(missing, parts)]
             for i in range(0, len(missing), BATCH):
-                part = missing[i:i + BATCH]
-                for text, vec in zip(part, client.embed_documents(part)):
+                for text, vec in zip(missing[i:i + BATCH], client.embed_documents(sent[i:i + BATCH])):
                     self.vectors[self.key(text)] = np.asarray(vec, dtype=np.float32)
             keys = list(self.vectors)
             try:
@@ -187,10 +195,14 @@ class RagIndex:
         self.store = store if embedder is not None else None
         self.matrix = None
         if embedder is not None and self.store is None:
-            try:
-                self.matrix = _normalise(embedder.embed_docs([d.text for d in docs]))
-            except Exception as exc:  # no key / outage: character search only
-                log.warning("RAG embeddings unavailable, character search only: %s", exc)
+            self.attach_embeddings()
+
+    def attach_embeddings(self):
+        """Embed the documents in memory (customer text masked); until this ends, or if it fails, search is character only."""
+        try:
+            self.matrix = _normalise(embed_function(self.embedder, self.docs)([d.text for d in self.docs]))
+        except Exception as exc:  # no key / outage / masking unavailable: character search only
+            log.warning("RAG embeddings unavailable, character search only: %s", exc)
 
     @property
     def mode(self):
@@ -274,9 +286,29 @@ def get_index(build_if_missing=True):
             name = "pg" if os.environ.get("RMA_DATABASE_URL") else Path(os.environ.get("RMA_DB") or DEFAULT_DB).stem
             embedder = None if os.environ.get("RMA_RAG_EMBEDDING", "").lower() == "off" else \
                 Embedder(CACHE_DIR / f"{name}_{EMBED_MODEL}_{EMBED_DIM}.npz")
-            _index = RagIndex(docs, embedder, _open_store(docs, embedder, name))
-            log.info("RAG index: %d documents, %s", len(docs), _index.mode)
-        return _index
+            # character search is usable at once; vectors (masking + API, minutes on a small CPU) are attached after
+            _index = index = RagIndex(docs)
+            log.info("RAG index: %d documents, character search ready", len(docs))
+        else:
+            return _index
+    if embedder is not None:
+        store = _open_store(docs, embedder, name)
+        index.embedder = embedder
+        if store is not None:
+            index.store = store
+        else:
+            index.attach_embeddings()
+        log.info("RAG index: %s", index.mode)
+    return index
+
+
+def embed_function(embedder, docs):
+    """texts -> vectors for these docs; with the OpenAI Embedder the customer text inside each document is masked
+    before it is sent (Embedder.embed_docs private=). Test embedders that send nothing are called as they are."""
+    if not isinstance(embedder, Embedder):
+        return embedder.embed_docs
+    private = {d.text: d.private for d in docs if d.private}
+    return lambda texts: embedder.embed_docs(texts, private=private)
 
 
 def _open_store(docs, embedder, corpus):
@@ -287,8 +319,9 @@ def _open_store(docs, embedder, corpus):
     if rag_store.setting() != "pgvector" or embedder is None:
         return None
     try:
-        store = rag_store.PgVectorStore(rag_store.url(), corpus, EMBED_MODEL, EMBED_DIM)
-        added, deleted, total = store.sync(docs, embedder.embed_docs)
+        # the masking version is part of the stored text hash: vectors made from differently masked text are redone
+        store = rag_store.PgVectorStore(rag_store.url(), corpus, f"{EMBED_MODEL}|{privacy.embed_tag()}", EMBED_DIM)
+        added, deleted, total = store.sync(docs, embed_function(embedder, docs))
         log.info("RAG pgvector: %d documents (%d embedded or changed, %d removed)", total, added, deleted)
         return store
     except Exception as exc:

@@ -13,6 +13,8 @@ RUN pip install -r requirements.txt
 COPY rma_agent rma_agent
 COPY server server
 COPY models models
+# Customer text masking model (pinned revision, SHA-256 checked); the server never downloads at run time
+RUN python -m rma_agent.privacy fetch
 
 RUN useradd --system --uid 10001 --no-create-home app
 USER 10001

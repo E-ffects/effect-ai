@@ -11,6 +11,7 @@ status: CLASSIFIED, INSUFFICIENT_INFO (ask the customer again), UNCLASSIFIED (ou
 """
 import bisect
 import json
+import logging
 import math
 import re
 import threading
@@ -20,8 +21,11 @@ from collections import Counter, defaultdict
 from pydantic import BaseModel
 
 from . import llm
+from .. import privacy
 from ..domain_profile import get_profile
 from ..errors import InvalidInput, check_as_of
+
+log = logging.getLogger(__name__)
 
 MODEL_VERSION = "cs-classifier-0.1"
 K = 15
@@ -140,7 +144,8 @@ class Classifier:
         out = self._response(decision)
         out["elapsed_ms"] = round((time.perf_counter() - started) * 1000)
         out["model_version"] = MODEL_VERSION + ("+llm" if outcome.used else "")
-        out["warnings"] = ["LLM_UNAVAILABLE"] if outcome.failed else ["LLM_OUTPUT_REJECTED"] if outcome.rejected else []
+        out["warnings"] = (["LLM_UNAVAILABLE"] if outcome.failed else ["LLM_OUTPUT_REJECTED"] if outcome.rejected else []) + \
+            (["MASKING_UNAVAILABLE"] if outcome.masking_failed else [])
         return out
 
     # ---------- decisions
@@ -157,10 +162,17 @@ class Classifier:
                 "alternatives": alternatives, "follow_up_question": default_question() if top == "INSUFFICIENT_INFO" else None}
 
     def _llm_decision(self, raw_text, detection_stage, neighbours, votes, outcome):
-        examples = []
-        for _, item in neighbours[:8]:
-            examples.append({"원문": item["text"], "소분류": item["label"]})
-        facts = {"원문": raw_text, "검출 단계": detection_stage, "소분류 정의": self.definitions,
+        if llm.model_name() is None:
+            return None
+        # The intake text and the past intake texts go to the LLM masked (rma_agent/privacy.py)
+        try:
+            masked, *past = privacy.mask_texts([raw_text] + [item["text"] for _, item in neighbours[:8]])
+        except privacy.MaskingError as exc:
+            log.error("classify: customer text not masked, LLM skipped: %s", exc)
+            outcome.masking_failed = True
+            return None
+        examples = [{"원문": text, "소분류": item["label"]} for text, (_, item) in zip(past, neighbours[:8])]
+        facts = {"원문": masked, "검출 단계": detection_stage, "소분류 정의": self.definitions,
                  "비슷한 과거 접수": examples,
                  "과거 접수 기준 후보": [{"code": c, "비율": round(p, 2)} for c, p in votes[:4]]}
         result = llm.write("classify", INSTRUCTION, facts, _Decision, lambda r: [], outcome)
@@ -169,6 +181,7 @@ class Classifier:
         if result["minor_code"] not in self.symptoms:
             outcome.rejected = True
             return None
+        # copied from the masked text: a phrase without mask tokens is also a phrase of the original text
         result["evidence_spans"] = [s for s in result["evidence_spans"] if s and s in raw_text][:2]
         result["alternatives"] = [a for a in result["alternatives"]
                                   if a["minor_code"] in self.symptoms and a["minor_code"] != result["minor_code"]][:2]
