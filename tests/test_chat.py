@@ -248,3 +248,37 @@ def test_general_scope_off_topic():
         "context": {},
     })
     assert out["status"] == "OUT_OF_SCOPE" and out["evidence"] == []
+
+
+def test_questions_about_the_assistant_get_a_guide_without_evidence():
+    """'데이터베이스 자료 줘' and the like: what the panel can answer, no search, no evidence (2026-12-01 screen bug)."""
+    for message in ("지금 너가 갖고 있는 데이터 베이스 자료 줘", "뭐 할 수 있어?", "도움말"):
+        out = ask(message, scope={"type": "GENERAL"}, context={})
+        assert out["status"] == "ANSWERED" and out["intent"] == "HELP" and out["evidence"] == []
+        assert "물어보세요" in out["answer"]
+    rma = ask("뭐 할 수 있어?")
+    assert rma["intent"] == "HELP" and "원인 후보" in rma["answer"]
+    assert ask("확정할 수 있는 근거가 뭐야?")["intent"] == "EVIDENCE"  # not mistaken for a help question
+
+
+def test_screen_codes_reach_the_llm_as_korean_names(monkeypatch):
+    """SMT_REFLOW, NOT_APPLICABLE, WAITING appeared in answers: the facts now carry Korean names and units."""
+    from rma_agent.agents import llm
+    seen = {}
+    monkeypatch.setattr(llm, "model_name", lambda: "fake:model")
+    monkeypatch.setattr(llm, "generate", lambda task, instruction, facts, schema: seen.update(facts=facts) or
+                        {"answer": "재발 판정 대상이 아니에요.", "in_scope": True})
+    ask("이거 재발이야?")
+    text = json.dumps(seen["facts"], ensure_ascii=False)
+    for code in ("ICT_FUNCTION", "SMT_REFLOW", "NOT_APPLICABLE", "AUTOMOTIVE"):
+        assert code not in text
+    assert "재발 판정 대상 아님" in text and "ICT·기능검사" in text
+
+
+def test_rma_evidence_is_about_this_return():
+    """On an RMA screen, searched documents must concern this return (its candidates, symptom, investigations)."""
+    out = ask("이 RMA의 원인 후보와 근거를 설명해줘")
+    names = {c["cause_name"] for c in SAMPLE["analysis"]["result"]["cause_candidates"][:3]} | {"쇼트"}
+    for e in out["evidence"]:
+        if e["type"] == "KNOWLEDGE":
+            assert any(n in e["label"] for n in names) or e["label"].startswith(("조사 ", "대책 ")), e["label"]
