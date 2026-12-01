@@ -26,3 +26,6 @@ venv/
 .DS_Store
 .idea/
 .vscode/
+
+# PII model: fetched at build time (python -m rma_agent.privacy fetch)
+models/pii/
