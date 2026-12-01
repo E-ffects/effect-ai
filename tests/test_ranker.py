@@ -43,7 +43,9 @@ def test_off_by_default(monkeypatch):
 def test_model_file_matches_the_code(model):
     raw = json.loads(MODEL.read_text(encoding="utf-8"))
     assert raw["features"] == ranker.NAMES and raw["head"] == ranker.HEAD
-    assert raw["trained_on"].endswith("< 2026-09-01")  # test period 2026-10~ stays unseen
+    # served since 2026-12-01: retrained on everything before 12-01 after the same training without 11월 beat the old
+    # model on 11월 (results/20261201_retrain_v6.md); the 10월~ numbers in ranker.py are from cause-lr-2026-09-01
+    assert raw["name"] == "cause-lr-2026-12-01" and raw["trained_on"].endswith("< 2026-12-01")
     with pytest.raises(ValueError):
         ranker.Ranker({**raw, "features": raw["features"][:-1]})
 
@@ -85,9 +87,9 @@ def test_features_use_only_cases_known_at_as_of(model):
 def test_analysis_reports_the_ranker(monkeypatch):
     monkeypatch.setenv("RMA_CAUSE_RANKER", str(MODEL))
     out = run_analysis("RMA-08927")
-    assert out["model_versions"]["cause_ranker"] == "cause-lr-2026-09-01"
+    assert out["model_versions"]["cause_ranker"] == "cause-lr-2026-12-01"
     cause_step = next(t for t in out["trace"] if t["agent"] == "CAUSE_ANALYSIS")
-    assert "학습 모델(cause-lr-2026-09-01)로 재정렬" in cause_step["action"]
+    assert "학습 모델(cause-lr-2026-12-01)로 재정렬" in cause_step["action"]
     assert out["result"]["cause_candidates"][0]["cause_code"] == "OL_ETCH_RESIDUE"
 
 
@@ -106,4 +108,17 @@ def test_a_missing_model_file_does_not_stop_the_analysis(monkeypatch):
     monkeypatch.setenv("RMA_CAUSE_RANKER", "models/no_such_ranker.json")
     assert ranker.status().startswith("unavailable: FileNotFoundError")
     monkeypatch.setenv("RMA_CAUSE_RANKER", "models/cause_ranker_v6.json")
-    assert ranker.status() == "cause-lr-2026-09-01" and ranker.problem() is None
+    assert ranker.status() == "cause-lr-2026-12-01" and ranker.problem() is None
+
+
+def test_retrain_replaces_only_when_not_worse():
+    """scripts/retrain.py: the new model replaces the served one only if no number drops more than 0.5%p."""
+    import sys
+    from pathlib import Path
+    pytest.importorskip("sklearn")
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+    import retrain
+    cur = {"@1": 0.850, "@k": 0.970}
+    assert retrain.verdict(cur, {"@1": 0.846, "@k": 0.972}) == "REPLACE"  # within noise
+    assert retrain.verdict(cur, {"@1": 0.880, "@k": 0.960}) == "KEEP"  # better @1 but @3 dropped 1%p
+    assert retrain.month_before("2026-12-01") == "2026-11-01" and retrain.month_before("2027-01-01") == "2026-12-01"

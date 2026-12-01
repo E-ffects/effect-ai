@@ -3,9 +3,12 @@
 What it does: rank_causes() ranks candidates with the hand-set score (C). With a ranker on, the first HEAD (3)
 candidates of C are reordered by a logistic regression; candidates below are untouched. C's top-3 set is kept, so
 "answer in top 3" cannot drop, only the order inside it changes (test 2026-10~: cause@1 78.2% -> 85.0%, cause@3 97.8%).
+Served model: cause-lr-2026-12-01 (trained on 2026-03 ~ 11), replacing cause-lr-2026-09-01 after scripts/retrain.py:
+on 2026-11 (unseen by the candidate) cause@1 86.7% -> 87.5%, cause@3 97.1% both (results/20261201_retrain_v6.md).
 
 Turn on:   RMA_CAUSE_RANKER=models/cause_ranker_v6.json   (path relative to effect-ai, or absolute; unset/off = C only)
-Train:     python3 -m rma_agent.ranker train [--until 2026-09-01] [--out models/cause_ranker_v6.json]
+Train:     python3 -m rma_agent.ranker train [--until 2026-12-01] [--out models/cause_ranker_v6.json]
+Retrain:   python scripts/retrain.py [--until YYYY-MM-01] [--apply]   (monthly: compare on last month, replace if not worse)
 Check:     python3 -m rma_agent.ranker check models/cause_ranker_v6.json [--start 2026-10-01]
 
 The model file is JSON (feature names, scaler mean/scale, coefficients), so serving needs no scikit-learn; training
@@ -206,7 +209,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     t = sub.add_parser("train")
-    t.add_argument("--until", default="2026-09-01")
+    t.add_argument("--until", default="2026-12-01")
     t.add_argument("--out", default="models/cause_ranker_v6.json")
     t.add_argument("--db")
     c = sub.add_parser("check")

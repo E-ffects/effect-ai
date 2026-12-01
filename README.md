@@ -66,7 +66,7 @@ orchestrator ─┬─ QA: 분석 수준 ────┐
 - LLM에는 도구 결과(사실 JSON)만 주고, 출력에 사실에 없는 숫자가 있으면 버리고 템플릿 문장을 쓴다(`LLM_OUTPUT_REJECTED`).
 - LLM이 꺼져 있거나 키가 없으면 템플릿 문장으로 동작한다. 호출이 실패하면 상태가 `PARTIAL`, 경고가 `LLM_UNAVAILABLE`이고 순위·근거는 그대로다.
 - 원인 점수 = 0.40 × 같은 소분류 투표 + 0.35 × 같은 제품 최근 60일 사례 + 0.25 × 이 Lot의 공정·자재 신호.
-- 학습 재정렬(선택, 기본 꺼짐): `RMA_CAUSE_RANKER=models/cause_ranker_v6.json`이면 위 점수의 상위 3개 순서를 로지스틱 회귀(`rma_agent/ranker.py`)가 다시 정한다. 2026-10월 이후 원인@1 78.2% → 85.0%, 장비@1 89.7% → 97.9%, 원인@3 그대로(`results/20261120_cause_ranker_agent_v5.md`). 다시 학습: `python3 -m rma_agent.ranker train`. 설정한 모델 파일을 읽지 못하면(경로 오류 등) 분석을 멈추지 않고 규칙 순서로 계속하며, 경고 `CAUSE_RANKER_UNAVAILABLE`과 `/health`의 `cause_ranker`로 알린다.
+- 학습 재정렬(선택, 기본 꺼짐): `RMA_CAUSE_RANKER=models/cause_ranker_v6.json`이면 위 점수의 상위 3개 순서를 로지스틱 회귀(`rma_agent/ranker.py`)가 다시 정한다. 2026-10월 이후 원인@1 78.2% → 85.0%, 장비@1 89.7% → 97.9%, 원인@3 그대로(`results/20261120_cause_ranker_agent_v5.md`). 지금 모델은 `cause-lr-2026-12-01`(3~11월 학습): 월별 재학습 `python scripts/retrain.py`로 11월을 보지 않은 후보가 기존 모델(9/1까지 학습)보다 원인@1 86.7% → 87.5%, 원인@3 97.1% 그대로여서 교체(`results/20261201_retrain_v6.md`). 재학습은 직전 한 달로 비교해 0.5%p 넘게 떨어지는 지표가 없을 때만 교체 후보를 만들고, 담당자 승인 후 `--apply`. 설정한 모델 파일을 읽지 못하면(경로 오류 등) 분석을 멈추지 않고 규칙 순서로 계속하며, 경고 `CAUSE_RANKER_UNAVAILABLE`과 `/health`의 `cause_ranker`로 알린다.
 - 장비는 이 Lot이 실제로 지난 장비 중 신호가 가장 강한 것이다. 같은 공정을 여러 장비로 나눠 지났으면 나머지는 `other_equipment`에 둔다.
 
 ## 설정
