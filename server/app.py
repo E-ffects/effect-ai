@@ -228,6 +228,48 @@ def _secret_from_env():
     return secret
 
 
+# ---------- logging
+class KstFormatter(logging.Formatter):
+    """`2026-12-02T18:58:35.918+09:00 INFO [rma_agent.agents.llm] ...`: same clock and shape as the Spring logs."""
+
+    def formatTime(self, record, datefmt=None):
+        return datetime.fromtimestamp(record.created, KST).isoformat(timespec="milliseconds")
+
+
+LOG_FORMAT = "%(asctime)s %(levelname)s [%(name)s] %(message)s"
+QUIET_LOGGERS = ("httpx", "httpcore", "openai", "langsmith")   # one INFO line per outgoing HTTP call
+
+
+class _RmaHandler(logging.StreamHandler):
+    """Marker type so create_app() adds the handler once."""
+
+
+def configure_logging():
+    """Without this, uvicorn configures only its own loggers: rma_agent/server INFO lines are dropped and
+    warnings reach stderr with no time, level or module. RMA_LOG_LEVEL (default INFO) sets the level."""
+    name = os.environ.get("RMA_LOG_LEVEL", "INFO").strip().upper()
+    level = logging.getLevelName(name)
+    if not isinstance(level, int):
+        level, bad = logging.INFO, name
+    else:
+        bad = None
+    formatter = KstFormatter(LOG_FORMAT)
+    root = logging.getLogger()
+    if not any(isinstance(h, _RmaHandler) for h in root.handlers):
+        root.addHandler(_RmaHandler())
+    for handler in root.handlers:
+        if isinstance(handler, _RmaHandler):
+            handler.setFormatter(formatter)
+    root.setLevel(level)
+    for uv in ("uvicorn", "uvicorn.error", "uvicorn.access"):   # same shape for uvicorn's own lines
+        for handler in logging.getLogger(uv).handlers:
+            handler.setFormatter(formatter)
+    for quiet in QUIET_LOGGERS:
+        logging.getLogger(quiet).setLevel(max(level, logging.WARNING))
+    if bad:
+        log.warning("RMA_LOG_LEVEL=%s is not a log level; using INFO", bad)
+
+
 # ---------- access log
 class SkipHealthAccessLog(logging.Filter):
     """Drop uvicorn access-log lines for successful status checks (Kubernetes probes every 5-10 s, Spring's
@@ -249,6 +291,7 @@ _ACCESS_FILTER = SkipHealthAccessLog()
 def create_app(secret=..., runner=None):
     """secret: Spring's jwt.secret, None to skip the token check, default from the environment.
     runner: analysis function (tests pass a fake); default rma_agent.run_analysis."""
+    configure_logging()
     access_log = logging.getLogger("uvicorn.access")
     if _ACCESS_FILTER not in access_log.filters:
         access_log.addFilter(_ACCESS_FILTER)
