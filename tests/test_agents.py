@@ -29,7 +29,8 @@ def test_response_fields(example):
     assert out["status"] == "SUCCEEDED" and out["as_of"] == "2026-11-20T12:41:37+09:00"
     result = out["result"]
     assert set(result) == {"classification", "qa_review", "trace_summary", "cause_candidates",
-                           "escape_candidates", "candidate_lots", "recurrence_check", "existing_issue", "similar_cases", "drafts"}
+                           "escape_candidates", "candidate_lots", "recurrence_check", "existing_issue", "similar_cases", "drafts",
+                           "analysis_plan", "incident", "cause_comparison"}
     for c in result["cause_candidates"]:
         assert {"rank", "status", "source", "cause_code", "process_id", "equipment_id", "score", "explanation",
                 "evidence"} <= set(c)

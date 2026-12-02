@@ -16,7 +16,7 @@ from pydantic import BaseModel
 from . import llm
 
 from ..tools.inspection import PHASE_OF, detection_rates, low_detection, lot_inspections, tested_at, test_item_for
-from ..tools.names import event_name, test_item_name
+from ..tools.names import event_name, josa, test_item_name
 from ..tools.process import EVENT_LOOKBACK_DAYS, process_signals
 
 _hide = lambda inputs: {k: v for k, v in inputs.items() if k not in ("masters", "store", "baseline")}
@@ -150,6 +150,40 @@ def neighbor_returns(masters, store, claim, lot_trace, candidates, days=NEIGHBOR
         hits.sort(key=lambda r: r["opened_at"], reverse=True)
         out[c["cause_code"]] = {"count": len(hits), "rma_ids": [r["rma_id"] for r in hits[:3]], "where": where}
     return out
+
+
+ONGOING_MIN = 2   # same as cause_analysis.RECHECK_MIN_NEIGHBORS: one other return is not an incident
+
+
+def incident(masters, store, claim, lot_trace, candidates, neighbors=None, issue=None):
+    """The manufacturing agent's own judgment: is this return part of an ongoing incident on the shop floor, and what
+    should be contained? ONGOING: QA already decided the same cause in this production scope (existing_issue), or the
+    leading cause's shared machine / material lots brought back at least ONGOING_MIN same-symptom returns. NEW: the lot
+    is known and neither holds. UNKNOWN: no lot. neighbors: the re-review counts when the loop ran (else counted here
+    for the leading candidate only)."""
+    lot_id = lot_trace.get("lot_id")
+    if not lot_id or not candidates:
+        return {"status": "UNKNOWN", "basis": "Lot을 몰라 생산 범위를 판단할 수 없습니다", "neighbor_returns": 0,
+                "where": None, "containment": "고객에게 Lot 번호(또는 Date code)를 받아 범위를 정합니다"}
+    top = candidates[0]
+    if neighbors is None or top["cause_code"] not in neighbors:
+        neighbors = neighbor_returns(masters, store, claim, lot_trace, candidates[:1])
+    n = neighbors.get(top["cause_code"], {"count": 0, "where": None, "rma_ids": []})
+    if issue:
+        status = "ONGOING"
+        basis = f"{issue['where'] or '같은 Lot'}에서 QA가 이미 {josa(issue['cause_name'], '으로')} 판정한 반품({issue['base_rma_id']})이 있습니다"
+    elif n["count"] >= ONGOING_MIN:
+        status = "ONGOING"
+        basis = f"{top['cause_name']} 기준 {n['where']} 인접 Lot에서 같은 증상 반품 {n['count']}건 (최근 {', '.join(n['rma_ids'])})"
+    else:
+        status = "NEW"
+        seen = f"이 {n['count']}건뿐이라" if n["count"] else "이 없어"
+        basis = (f"{top['cause_name']} 기준 {n['where']} 인접 Lot의 같은 증상 반품{seen} 진행 중인 사건으로 보지 않습니다"
+                 if n.get("where") else f"{top['cause_name']} 기준으로 설비·자재를 공유한 다른 Lot이 없습니다")
+    containment = ("같은 설비·자재를 공유한 Lot의 재고 출하 보류와 선별을 검토합니다" if status == "ONGOING"
+                   else f"이 Lot({lot_id}) 재고만 선별하고, 같은 증상 반품이 더 들어오는지 지켜봅니다")
+    return {"status": status, "basis": basis, "neighbor_returns": n["count"], "where": n.get("where"),
+            "containment": containment}
 
 
 def escapes(masters, store, claim, lot_trace, candidates, limit=1):

@@ -4,7 +4,15 @@
                           -> mfg_trace ─┴-> cause_analysis -> qa_review -> mfg_improvement -> cs_reply -> END
 
 qa_triage and mfg_trace do not depend on each other and run in parallel.
-The flow is fixed; ranking and evidence checks are rules. Sentences (explanations, review note, improvement,
+Each agent makes its own decision (rules), sends messages to the others (trace[].messages) and the LLM only writes
+sentences:
+  ORCHESTRATOR    route of the analysis (plan): re-query / existing lot decision / standard
+  QA              analysis level, evidence check, re-review request, and the verdict (qa.verdict): confirmable,
+                  prior decision, possible no-defect-found, close call, awaiting evidence
+  MANUFACTURING   lot trace, ongoing incident or not (manufacturing.incident) and containment, improvement
+  CAUSE_ANALYSIS  ranking, rank 1 against rank 2 (cause_analysis.compare), re-rank after the investigation
+  CS              classification, reply that follows QA's verdict (cs.reply_mode), customer history
+The step order is fixed; ranking and evidence checks are rules. Sentences (explanations, review note, improvement,
 reply) are written by the LLM (agents/llm.py) and fall back to templates when it is off or fails.
 
 LangSmith: set LANGSMITH_API_KEY (and LANGSMITH_PROJECT). The graph and every tool call are then traced, and
@@ -26,7 +34,7 @@ from ..asof import analysis_start
 from ..domain_profile import get_profile
 from ..errors import AsOfInvalid, ClaimNotFound, InvalidInput, ServiceUnavailable, check_as_of
 
-PROMPT_VERSION = "agents-0.4"
+PROMPT_VERSION = "agents-0.5"
 RULES_VERSION = get_profile()["rules_version"]
 STEPS_TOTAL = 7   # the re-review loop is recorded inside step 5 (trace[4].substeps), so the screen keeps 7 steps
 # All LLM calls of one analysis share this many seconds (server limit 60 s, mode B): a slow LLM turns the rest of the
@@ -61,9 +69,39 @@ class AnalysisState(TypedDict, total=False):
     rechecked: bool
     neighbors: dict
     recheck_note: str
+    plan: dict            # orchestrator: route of this analysis
+    comparison: dict | None   # cause analysis: rank 1 against rank 2
+    incident: dict        # manufacturing: ongoing incident or not, containment
+    reply_mode: str       # CS: how the reply answers QA's verdict
     subtrace: Annotated[list, operator.add]   # re-review loop records, folded into step 5
     trace: Annotated[list, operator.add]
     warnings: Annotated[list, operator.add]
+
+
+def _msg(to, kind, content):
+    """One message of an agent to another, kept in the trace (trace[].messages). kind: REQUEST, REPORT, DECISION."""
+    return {"to": to, "type": kind, "content": content}
+
+
+ROUTES = {"REQUERY": "고객 재질의 경로", "EXISTING_LOT": "기존 판정 확인 경로", "STANDARD": "표준 분석 경로"}
+
+
+def plan(store, claim, classification):
+    """The orchestrator's own decision: which route this return takes.
+    REQUERY       intake symptom unknown: no re-review loop, the reply asks the customer first
+    EXISTING_LOT  QA already decided a cause on a return of the same lot: the cause agent checks that decision first
+                  (existing_issue), QA weighs it in its verdict (PRIOR_DECISION)
+    STANDARD      the full flow with the re-review loop when QA asks for it"""
+    lot_id = claim.get("lot_id")
+    decided = store.applied_causes([lot_id]) if lot_id else []
+    if classification.get("minor_code") in cs.NOT_CLASSIFIED:
+        route, why = "REQUERY", "접수 증상이 정보 부족·분류 불가"
+    elif decided:
+        route, why = "EXISTING_LOT", f"같은 Lot에 QA 원인 판정 {len(decided)}건 ({decided[-1]['rma_id']})"
+    else:
+        route, why = "STANDARD", "새 증상 정보와 Lot으로 전체 분석"
+    return {"route": route, "label": ROUTES[route], "reason": why,
+            "lot_decisions": [{"rma_id": d["rma_id"], "cause_code": d["cause_code"]} for d in decided[-3:]]}
 
 
 def _agent(order, agent):
@@ -80,14 +118,16 @@ def _agent(order, agent):
             started = time.perf_counter()
             update, action, tools, *used = fn(state, rt, rt.store(state["as_of"], state["rma_id"]), conf["llm"])
             entry = {"order": place, "agent": agent, "action": action, "tools": tools, "llm_used": bool(used and used[0]),
-                     "elapsed_ms": round((time.perf_counter() - started) * 1000)}
+                     "elapsed_ms": round((time.perf_counter() - started) * 1000),
+                     "messages": [{"from": agent, **m} for m in update.pop("_messages", [])]}
             if update.pop("_sub", False):
                 return {**update, "subtrace": [{k: v for k, v in entry.items() if k != "order"}]}
             if update.pop("_merge_sub", False):
                 subs = state.get("subtrace", []) + [{**{k: v for k, v in entry.items() if k != "order"},
                                                      "action": update.pop("_final_action", action)}]
                 entry.update(substeps=[{"step": i, **s} for i, s in enumerate(subs, 1)],
-                             llm_used=any(s["llm_used"] for s in subs), elapsed_ms=sum(s["elapsed_ms"] for s in subs))
+                             llm_used=any(s["llm_used"] for s in subs), elapsed_ms=sum(s["elapsed_ms"] for s in subs),
+                             messages=[m for s in subs for m in s["messages"]])
             update.pop("_final_action", None)
             progress = conf.get("progress")
             if progress:
@@ -102,14 +142,21 @@ def _agent(order, agent):
 def orchestrator(state, rt, store, outcome):
     claim = store.claim(state["rma_id"])
     classification = cs.classification(rt.masters, store, claim)
-    return ({"claim": claim, "classification": classification},
-            f"as_of 고정, CS 분류 결과({classification['minor_code']}) 수신", ["claim", "intake"])
+    route = plan(store, claim, classification)
+    messages = [_msg("QA", "REQUEST", "분석 수준(심각도·특별특성) 판정 요청"),
+                _msg("MANUFACTURING", "REQUEST", f"Lot {claim.get('lot_id') or '미상'} 공정·검사·자재 추적 요청")]
+    if route["route"] == "EXISTING_LOT":
+        messages.append(_msg("CAUSE_ANALYSIS", "REQUEST", f"같은 Lot의 QA 판정({route['lot_decisions'][-1]['cause_code']})을 먼저 대조"))
+    return ({"claim": claim, "classification": classification, "plan": route, "_messages": messages},
+            f"as_of 고정, CS 분류 결과({classification['minor_code']}) 수신 → {route['label']} ({route['reason']})",
+            ["claim", "intake", "applied_causes"])
 
 
 @_agent(2, "QA")
 def qa_triage(state, rt, store, outcome):
     t = qa.triage(store, state["claim"])
-    return {"triage": t}, f"분석 수준 판정 {t['analysis_level']} ({t['rationale']})", ["triage_rules"]
+    msg = _msg("ORCHESTRATOR", "REPORT", f"분석 수준 {t['analysis_level']}" + (", 사람 승인 필요" if t["needs_approval"] else ""))
+    return {"triage": t, "_messages": [msg]}, f"분석 수준 판정 {t['analysis_level']} ({t['rationale']})", ["triage_rules"]
 
 
 @_agent(3, "MANUFACTURING")
@@ -120,7 +167,10 @@ def mfg_trace(state, rt, store, outcome):
               f"검사 {sum(len(v) for v in lot['inspections'].values())}대, 자재 {len(lot['materials'])}건"
               if lot["lot_id"] else "Lot 정보 없음: 공정·검사 추적 생략")
     warnings = [] if lot["lot_id"] else ["NO_LOT"]
-    return ({"lot_trace": lot, "warnings": warnings}, action,
+    names = list(dict.fromkeys(rt.masters["processes"].get(p, {}).get("process_name", p) for p in flagged))
+    msg = _msg("CAUSE_ANALYSIS", "REPORT", f"이상 신호 공정: {', '.join(names) or '없음'}" if lot["lot_id"]
+               else "Lot 정보 없음, 공정 근거 없이 판단 필요")
+    return ({"lot_trace": lot, "warnings": warnings, "_messages": [msg]}, action,
             ["lot_process_history", "process_signals", "equipment_events", "lot_tests", "material_usage"])
 
 
@@ -141,7 +191,13 @@ def cause_node(state, rt, store, outcome):
     if issue:
         how += (f", {issue['where']}에 QA 판정 {issue['base_rma_id']}({issue['cause_code']}) 있음"
                 + (f" → {issue['original_rank']}순위에서 1순위로" if promoted else ""))
-    return ({"candidates": candidates, "similar": similar, "warnings": warnings, "existing_issue": issue},
+    comparison = cause_analysis.compare(rt.masters, candidates)
+    if comparison:
+        how += f", 1·2순위 차 {comparison['margin']:.2f}" + (" (박빙)" if comparison["close_call"] else "")
+    msg = _msg("QA", "REPORT", (f"1순위 {candidates[0]['cause_name']}: {comparison['why_top']}" if comparison else
+                               f"후보 {len(candidates)}개") if candidates else "확정 사례가 없어 후보 없음")
+    return ({"candidates": candidates, "similar": similar, "warnings": warnings, "existing_issue": issue,
+             "comparison": comparison, "_messages": [msg]},
             f"이전 사례 {len(store.past_cases(state['claim'].get('intake_label')))}건으로 원인 후보 순위: {top}{how}",
             ["past_cases", "similar_cases", "process_signals", "applied_causes"], outcome.n_used > before)
 
@@ -162,14 +218,29 @@ def qa_review(state, rt, store, outcome):
         # The note is written after the re-review, on the final order (one LLM call, not two)
         top = review["candidate_checks"][0]
         missing = ", ".join(m.split(" (")[0] for m in top["missing"]) or "근거 일부"
-        return ({"qa_review": review, "recurrence": recurrence, "recheck_requested": True, "_sub": True},
+        msg = _msg("MANUFACTURING", "REQUEST", f"1순위 {state['candidates'][0]['cause_name']} 근거 부족({missing}): "
+                   "후보별 공유 설비·자재 인접 Lot의 같은 증상 반품과 진행 중 사건 여부 조사")
+        return ({"qa_review": review, "recurrence": recurrence, "recheck_requested": True, "_sub": True, "_messages": [msg]},
                 f"1순위 {state['candidates'][0]['cause_name']} 근거 {top['evidence_status']} ({missing} 부족) "
                 "→ 제조 에이전트에 후보별 추가 조사 요청", ["causal_requirements", "item_lab_tests"])
     before = outcome.n_used
+    incident = state.get("incident") or manufacturing.incident(
+        rt.masters, store, state["claim"], state["lot_trace"], state["candidates"], state.get("neighbors"),
+        state.get("existing_issue"))
+    comparison = cause_analysis.compare(rt.masters, state["candidates"])
+    review["verdict"] = qa.verdict(state["candidates"], review["candidate_checks"], state["classification"], incident,
+                                   state.get("existing_issue"), comparison)
+    v = review["verdict"]
+    review["review_note"] = f"QA 판정: {v['label']}. {v['reason']}. 다음 확인: {', '.join(v['next_checks'][:3])}. " + review["review_note"]
     qa.note_with_llm(review, state["candidates"], outcome)
-    verdict = ((", 사람 승인 요청 (L3)" if review["needs_approval"] else ", QA 확인 대상")
+    verdict = (f", 판정: {v['label']}" + (", 사람 승인 요청 (L3)" if review["needs_approval"] else ", QA 확인 대상")
                + f", 재발 판정 {recurrence['status']}")
-    update = {"qa_review": review, "recurrence": recurrence, "recheck_requested": False}
+    messages = [_msg("CS", "DECISION", f"{v['label']}: {v['reason']}"),
+                _msg("MANUFACTURING", "DECISION", f"다음 확인: {', '.join(v['next_checks'][:2])}")]
+    if not state.get("incident"):
+        messages.insert(0, _msg("MANUFACTURING", "REQUEST", f"진행 중 사건 여부 확인 → {incident['status']}: {incident['basis']}"))
+    update = {"qa_review": review, "recurrence": recurrence, "recheck_requested": False, "incident": incident,
+              "comparison": comparison, "_messages": messages}
     if state.get("rechecked"):
         # One step on screen: the whole loop in one line, the four records in substeps
         update.update(_merge_sub=True, _final_action="재검토 결과 후보별 근거 검토" + verdict)
@@ -185,8 +256,14 @@ def mfg_investigate(state, rt, store, outcome):
     found = manufacturing.neighbor_returns(rt.masters, store, state["claim"], state["lot_trace"], state["candidates"])
     names = {c["cause_code"]: c["cause_name"] for c in state["candidates"]}
     summary = ", ".join(f"{names[k]} {v['count']}건" for k, v in found.items())
-    return ({"neighbors": found, "_sub": True},
-            f"QA 요청 추가 조사: 후보별 공유 설비·자재 인접 Lot의 같은 증상 반품 ({summary})",
+    incident = manufacturing.incident(rt.masters, store, state["claim"], state["lot_trace"], state["candidates"], found,
+                                      state.get("existing_issue"))
+    weak = [names[k] for k, v in found.items() if 0 < v["count"] < cause_analysis.RECHECK_MIN_NEIGHBORS]
+    msg = _msg("CAUSE_ANALYSIS", "REPORT", f"{'진행 중 사건' if incident['status'] == 'ONGOING' else '진행 중 사건 아님'}: "
+               f"{incident['basis']}" + (f". 인접 반품이 1건뿐인 후보({', '.join(weak)})는 반영하지 않음" if weak else ""))
+    return ({"neighbors": found, "incident": incident, "_sub": True, "_messages": [msg]},
+            f"QA 요청 추가 조사: 후보별 공유 설비·자재 인접 Lot의 같은 증상 반품 ({summary}) → "
+            f"{'진행 중 사건' if incident['status'] == 'ONGOING' else '진행 중 사건 아님'}",
             ["equipment_runs", "material_lot_users", "lot_returns"])
 
 
@@ -203,8 +280,10 @@ def cause_recheck(state, rt, store, outcome):
     action = (f"재검토 순위: {order} (1순위 {first} → {candidates[0]['cause_name']})" if candidates[0]["cause_name"] != first
               else f"재검토 순위: {order} (1순위 유지)" if not changed else f"재검토 순위: {order} (1순위 유지, 하위 순서 변경)")
     note = f"1순위 {first} → {candidates[0]['cause_name']}" if candidates[0]["cause_name"] != first else "1순위 유지"
-    return ({"candidates": candidates, "rechecked": True, "recheck_note": note, "_sub": True}, action,
-            ["neighbor_returns", "causal_requirements"], outcome.n_used > before)
+    comparison = cause_analysis.compare(rt.masters, candidates)
+    msg = _msg("QA", "REPORT", f"재정렬: {note}" + (f", {comparison['why_top']}" if comparison else ""))
+    return ({"candidates": candidates, "rechecked": True, "recheck_note": note, "comparison": comparison, "_sub": True,
+             "_messages": [msg]}, action, ["neighbor_returns", "causal_requirements"], outcome.n_used > before)
 
 
 @_agent(6, "MANUFACTURING")
@@ -216,22 +295,31 @@ def mfg_improvement(state, rt, store, outcome):
     manufacturing.improve_with_llm(plan, state["candidates"], escape_list, outcome)
     targets = [c["cause_code"] for c in state["candidates"][:1]] + [e["escape_code"] for e in escape_list]
     candidate = {"window_hours": manufacturing.SHARED_WINDOW_HOURS, "total": total, "items": lots}
-    return ({"escapes": escape_list, "improvement": plan, "candidate_lots": candidate},
-            f"공정·검사 개선안 초안 ({', '.join(targets) or '대상 없음'}), 공통점 있는 다른 Lot {total}개",
+    incident = state["incident"]
+    msg = _msg("CS", "REPORT", f"격리 조치: {incident['containment']}")
+    return ({"escapes": escape_list, "improvement": plan, "candidate_lots": candidate, "_messages": [msg]},
+            f"공정·검사 개선안 초안 ({', '.join(targets) or '대상 없음'}), 공통점 있는 다른 Lot {total}개, "
+            f"격리: {incident['containment']}",
             ["escape_assessment", "detection_rate", "standard_actions", "candidate_lots"],
             outcome.n_used > before)
 
 
 @_agent(7, "CS")
 def cs_reply(state, rt, store, outcome):
+    mode = cs.reply_mode(state["qa_review"].get("verdict"))
     template = cs.reply_draft(rt.masters, state["claim"], state["classification"], state["candidates"], state["qa_review"])
     before = outcome.n_used
     text = cs.reply_with_llm(template, state["claim"], state["classification"], state["candidates"],
                              state["qa_review"], outcome)
     proposal = cs.service_action(store, state["claim"], state["candidates"], state["similar"])
-    return ({"customer_reply": text, "service_action": proposal},
-            "QA 검토 결과로 고객 회신 초안 작성" + (f", 처리방안 제안 {proposal['action_name']}" if proposal else ""),
-            ["reply_template", "service_actions"],
+    history = cs.customer_history(store, state["claim"])
+    messages = [_msg("ORCHESTRATOR", "REPORT", f"회신 방향: {cs.REPLY_MODES[mode]} (QA 판정 {state['qa_review']['verdict']['label']})")]
+    if history["count"]:
+        messages.append(_msg("QA", "REPORT", f"이 고객 최근 {history['days']}일 같은 증상 반품 {history['count']}건: 우선 대응 검토"))
+    return ({"customer_reply": text, "service_action": proposal, "reply_mode": mode, "_messages": messages},
+            f"QA 판정({state['qa_review']['verdict']['label']})에 맞춰 회신 초안 작성: {cs.REPLY_MODES[mode]}"
+            + (f", 처리방안 제안 {proposal['action_name']}" if proposal else ""),
+            ["reply_template", "service_actions", "recent_same_symptom"],
             outcome.n_used > before)
 
 
@@ -460,8 +548,11 @@ def run_analysis(rma_id, as_of=None, mode="B", top_k=3, on_progress=None):
             "recurrence_check": state["recurrence"],
             "existing_issue": state.get("existing_issue"),
             "similar_cases": state["similar"],
+            "analysis_plan": state["plan"],
+            "incident": state["incident"],
+            "cause_comparison": state.get("comparison"),
             "drafts": {"customer_reply": state["customer_reply"], "improvement": state["improvement"],
-                       "service_action": state["service_action"]},
+                       "service_action": state["service_action"], "reply_mode": state["reply_mode"]},
         },
         "trace": [{"step": i, **{k: v for k, v in e.items() if k != "order"}} for i, e in enumerate(trace, 1)],
         "warnings": warnings,

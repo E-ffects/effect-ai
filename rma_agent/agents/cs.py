@@ -1,5 +1,5 @@
 """CS agent: classification at intake (already done by /classify) and the customer reply draft after QA review."""
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from langsmith import traceable
 from pydantic import BaseModel
@@ -66,6 +66,32 @@ def _stock_line(claim, closing):
     return f"Lot 번호(또는 Date code)를 알려 주시면 해당 Lot 재고를 출하 보류하고 선별 검토하겠습니다. {closing}"
 
 
+REPLY_MODES = {"REQUERY": "재질의", "SAMPLE_REQUEST": "불량 시료 회송·사용 조건 요청",
+               "INVESTIGATING": "조사 중 안내", "CAUSE_AREA": "원인 범주와 대책 준비 안내"}
+CUSTOMER_DAYS = 90
+
+
+def reply_mode(verdict):
+    """The CS agent's own decision: how the first reply answers QA's verdict (qa.verdict)."""
+    status = (verdict or {}).get("status")
+    if status == "REQUERY":
+        return "REQUERY"
+    if status == "POSSIBLE_NO_DEFECT":
+        return "SAMPLE_REQUEST"        # no-defect-found is decided on the returned part: ask for it first
+    if status in ("CONFIRMABLE", "PRIOR_DECISION"):
+        return "CAUSE_AREA"
+    return "INVESTIGATING"             # close call, evidence pending, no candidate: no cause area yet
+
+
+def customer_history(store, claim, days=CUSTOMER_DAYS):
+    """This customer's other returns with the same intake symptom in the last `days` (CS sees its customers)."""
+    until = claim["opened_at"]
+    since = (datetime.fromisoformat(until) - timedelta(days=days)).isoformat()
+    rows = store.recent_same_symptom(claim["customer_id"], claim.get("intake_label"), since, until) \
+        if claim.get("intake_label") else []
+    return {"days": days, "count": len(rows), "rma_ids": [r["rma_id"] for r in rows[-3:]]}
+
+
 @traceable(name="reply_draft", run_type="tool", process_inputs=_hide)
 def reply_draft(masters, claim, classification_result, candidates, qa_review):
     who = f"{claim['customer_id']} 품질 담당자님"
@@ -76,11 +102,18 @@ def reply_draft(masters, claim, classification_result, candidates, qa_review):
     symptom = classification_result.get("minor_name") or "불량"
     # "납 젖음 불량" already ends with 불량: "납 젖음 불량 불량 통보" otherwise
     text = f"{who}, {what} {symptom}{'' if symptom.endswith('불량') else ' 불량'} 통보 확인했습니다. "
-    if candidates:
+    mode = reply_mode(qa_review.get("verdict"))
+    if mode == "SAMPLE_REQUEST":
+        text += ("현상 재현 여부를 먼저 확인하려 하니 불량 시료 회송과 함께 실장·사용 조건(온도, 전압, 발생 시점)을 "
+                 "알려 주시면 감사하겠습니다. ")
+    elif candidates and mode == "CAUSE_AREA":
         area = DISCLOSURE.get(candidates[0].get("cause_category"))
-        text += (f"현재 {josa(area, '을')} 중심으로 원인을 확인 중입니다. " if area else "현재 원인을 조사 중입니다. ")
+        text += (f"현재 {josa(area, '을')} 중심으로 원인을 확인 중이며 대책을 준비하고 있습니다. " if area
+                 else "현재 원인을 조사 중입니다. ")
+    elif candidates:
+        text += "현재 가능성 있는 원인을 좁히기 위해 추가 분석을 진행 중입니다. "
         missing = qa_review["candidate_checks"][0]["missing"] if qa_review["candidate_checks"] else []
-        if any("반송품" in m for m in missing):
+        if mode != "SAMPLE_REQUEST" and any("반송품" in m for m in missing):
             text += "회송해 주시는 시료로 분석을 진행합니다. "
     else:
         text += "현재 원인을 조사 중입니다. "
@@ -98,7 +131,8 @@ REPLY = """고객사 품질 담당자에게 보낼 회신 초안을 3~5문장으
 - 내부 장비 번호, σ, 검출률, 점수, 내부 시험 항목(보관 시료, 골든 샘플, 출처 확인 등) 같은 내부 정보는 쓰지 않는다.
 - '회송 시료 분석'이 참이면 회송해 주시는 시료로 분석한다고 쓰고, 거짓이면 시료 분석을 언급하지 않는다.
 - 원인 범주가 없으면 조사 중이라고만 쓴다.
-- 고객 재질의가 있으면 원인은 쓰지 말고, 재질의 내용을 빠짐없이 넣는다."""
+- 고객 재질의가 있으면 원인은 쓰지 말고, 재질의 내용을 빠짐없이 넣는다.
+- '회신 방향'을 따른다: 불량 시료 회송·사용 조건 요청이면 현상 재현 확인을 위해 시료와 실장·사용 조건을 요청하고 원인 범주는 쓰지 않는다. 조사 중 안내면 원인을 좁히는 중이라고만 쓰고 원인 범주는 쓰지 않는다. 원인 범주와 대책 준비 안내면 원인 범주와 대책 준비를 쓴다."""
 
 
 def reply_with_llm(template, claim, classification_result, candidates, qa_review, outcome):
@@ -108,7 +142,8 @@ def reply_with_llm(template, claim, classification_result, candidates, qa_review
              "Lot": claim.get("lot_id") or claim.get("reported_lot_no"), "Lot 확인": lot_status(claim),
              "불량 형태": None if question else classification_result.get("minor_name"),
              "투입 수량": claim.get("input_qty"), "불량 수량": claim.get("claimed_defect_qty"),
-             "원인 범주": DISCLOSURE.get(top.get("cause_category")) if top else None,
+             "회신 방향": REPLY_MODES[reply_mode(qa_review.get("verdict"))],
+             "원인 범주": DISCLOSURE.get(top.get("cause_category")) if top and reply_mode(qa_review.get("verdict")) == "CAUSE_AREA" else None,
              # QA's internal check list (sourced return test, retained samples, ...) is not for the customer;
              # only whether the returned samples will be analysed.
              "회송 시료 분석": bool(top and qa_review["candidate_checks"] and
