@@ -228,10 +228,30 @@ def _secret_from_env():
     return secret
 
 
+# ---------- access log
+class SkipHealthAccessLog(logging.Filter):
+    """Drop uvicorn access-log lines for successful status checks (Kubernetes probes every 5-10 s, Spring's
+    GET /api/ai/health for the screen banner every 60 s). Failures (non-200) are still logged."""
+    PATHS = tuple(f"{BASE}/{p}" for p in ("live", "ready", "status", "health"))
+
+    def filter(self, record):
+        args = record.args  # uvicorn: (client, method, path with query, http version, status)
+        if isinstance(args, tuple) and len(args) == 5 and args[4] == 200:
+            path = str(args[2]).split("?", 1)[0]
+            return path not in self.PATHS
+        return True
+
+
+_ACCESS_FILTER = SkipHealthAccessLog()
+
+
 # ---------- app
 def create_app(secret=..., runner=None):
     """secret: Spring's jwt.secret, None to skip the token check, default from the environment.
     runner: analysis function (tests pass a fake); default rma_agent.run_analysis."""
+    access_log = logging.getLogger("uvicorn.access")
+    if _ACCESS_FILTER not in access_log.filters:
+        access_log.addFilter(_ACCESS_FILTER)
     secret = _secret_from_env() if secret is ... else secret
     jobs = Jobs(runner or rma_agent.run_analysis)
     @asynccontextmanager
