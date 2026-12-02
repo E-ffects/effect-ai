@@ -755,7 +755,10 @@ AI 서버(FastAPI)는 아래 함수만 호출한다. 에이전트 내부(LangGra
 | `corrective_actions[]` | 그 조사의 대책 전체(`category`, `description`, `implemented_at`) |
 
 ### 3-5. `POST /cases/refresh`
-Spring이 승인·확정 결과를 DB에 저장한 **뒤에** 호출한다. AI는 DB에서 새 사례를 읽어 검색 색인을 갱신한다.
+Spring이 승인·확정 결과를 DB에 저장한 **뒤에** 호출한다. AI는 DB에서 새 사례와 **기준표(원인·증상·유출 기준, QA 확정 기준, 공정·설비 목록)**를 다시 읽고 분류기와 챗봇 검색 색인을 갱신한다(2026-12-02부터 기준표 포함).
+
+- **주기 확인 (2026-12-02 추가):** AI 서버는 5분마다(`RMA_REFRESH_CHECK_S`, 0이면 끔) 원천 테이블이 바뀌었는지 확인하고, 바뀌었을 때만 같은 갱신을 한다. 확인 대상은 원인 판정, 접수 분류, 대책 등록·시행, 조사, 기준표 수정이다. 이 호출을 놓쳤거나(AI 재시작 중 등) 대책만 등록한 경우에도 최대 5분 안에 분석과 챗봇에 반영된다. 확인은 수 ms, 갱신은 바뀐 경우에만 약 1초(새 문서 임베딩 별도).
+- 대책·조사 등록 뒤에도 이 API를 호출하면 바로 반영된다(선택).
 
 **요청**
 ```json
@@ -780,6 +783,7 @@ Spring이 승인·확정 결과를 DB에 저장한 **뒤에** 호출한다. AI�
 | `rag_store` | 벡터 저장 위치: `memory`(기본) / `pgvector`(`RMA_RAG_STORE=pgvector`, 스키마 `ai_rag`) / `unavailable: 이유`(pgvector를 못 써 메모리로 대신함) / `not_built` |
 | `cause_ranker` | 원인 재정렬 모델 이름 / `off` / `unavailable: 이유`(규칙 순서로 분석) |
 | `similar_model` | 유사 사례 모델 이름 / `off` / `unavailable: 이유`(문장 유사도만) |
+| `refresh` | 사례·기준표 갱신 상태 `{"interval_s": 300, "checked_at", "refreshed_at", "reason"}`. `reason`: `startup` / `POST /cases/refresh` / `periodic check: source changed` |
 
 `llm`이 `off`이거나 LLM 호출이 실패하면 분석 결과가 `PARTIAL`로 나온다. 모델·저장소를 못 쓰는 경우에도 분석과 챗봇은 멈추지 않으며, 여기서 이유를 확인한다.
 
