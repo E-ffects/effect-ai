@@ -30,6 +30,15 @@
 | **원인분석** | **이전 사례 패턴으로 원인 후보 제시.** 이전 사례 저장소(확정 원인·조치 결과)와 QA·제조 결과로 **원인 후보 순위**(원인·공정·장비)와 설명, 유사 사례 | 분류, 분석 수준, 제조 결과 | 원인 후보, 유출 원인 후보, 유사 사례 | cause_assessment(승인분), claim_cause, corrective_action |
 
 - 에이전트는 **5개**다: CS, 오케스트레이터, QA, 제조, 원인분석.
+- **에이전트마다 고유 판단이 있다** (2026-12-02, `agents-0.5`, `results/20261202_agent_roles_v6.md`). 판단은 규칙이고 LLM은 문장만 쓴다. 판단과 근거는 다른 에이전트에게 메시지로 보내고 실행 기록에 남긴다(`trace[].messages`).
+
+| 에이전트 | 고유 판단 | 응답 필드 |
+|---|---|---|
+| 오케스트레이터 | 분석 경로: `REQUERY`(재질의) / `EXISTING_LOT`(같은 Lot에 QA 판정 있음, 그 판정부터 대조) / `STANDARD` | `result.analysis_plan` |
+| QA | 판정: `PRIOR_DECISION` 선행 판정 따라 확정 검토 / `CONFIRMABLE` 확정 가능 / `POSSIBLE_NO_DEFECT` 재현 불가 가능성(시료 시험 먼저) / `CLOSE_CALL` 1·2순위 박빙, 확정 보류 / `AWAIT_EVIDENCE` 근거 대기 / `REQUERY` / `NO_CANDIDATE`, 그리고 다음 확인 | `result.qa_review.verdict` |
+| 제조 | 진행 중 사건인지(같은 생산 범위의 QA 판정, 또는 공유 설비·자재 인접 Lot의 같은 증상 반품 2건 이상)와 격리 범위 | `result.incident` |
+| 원인분석 | 1·2순위 비교: 점수 차, 한쪽에만 있는 근거, 두 원인을 가를 확인 | `result.cause_comparison` |
+| CS | 회신 방향: QA 판정에 따라 원인 범주 안내 / 조사 중 안내 / 시료·사용 조건 요청 / 재질의 | `drafts.reply_mode` |
 - QA와 제조는 오케스트레이터와 **양방향**이다. 분석 전에 한 번, 원인분석 후에 한 번 더 호출된다.
 - **사람 승인 게이트**는 에이전트가 아니라 **화면(Spring)** 이다. **L3(Major) 건만** 승인 대기로 가고, 승인 항목은 원인 확정과 4M 변경이다. L1·L2 건은 QA 확인 화면에서 확정한다.
 - 승인·확정된 원인과 조치는 **이전 사례 저장소**에 들어가 다음 접수 건의 원인분석에 재사용된다(`/cases/refresh`).
@@ -433,8 +442,14 @@ AI 서버(FastAPI)는 아래 함수만 호출한다. 에이전트 내부(LangGra
   - 과거 처리 기록이 하나도 없으면 `null`이다
   - 점검: 2026-10월 이후 처리 기록이 있는 반품 3,319건에서 실제 처리와 68.0% 일치(같은 유력 원인의 과거 반품 기준은 67.2%, `scripts/eval_service_action.py`). 제안이며, 처리 결정은 CS가 한다
 - `cause_candidates[].score`: 0~1. 같은 응답 안의 순위 비교용이며, 확률이 아니다. 재검토 루프를 돌았으면 재검토 점수(원래 점수 + 인접 반품 비율 + 생산 기록 근거를 0~1로 다시 맞춘 값)다.
+- `trace[].messages` (추가): 그 단계의 에이전트가 다른 에이전트에게 보낸 메시지 `[{"from": "QA", "to": "MANUFACTURING", "type": "REQUEST", "content": "…"}]`. `type`은 `REQUEST`(요청) / `REPORT`(보고) / `DECISION`(판정 전달). 재검토 루프의 메시지는 5번 단계에 모인다. 분석당 평균 13개.
 - `trace`: 항상 7단계다. 재검토 루프를 돌면 그 과정은 5번 단계(QA) 안에 들어간다: 5번 `action`은 "후보별 근거 검토 → 제조 추가 조사 → 원인 재정렬 (1순위 유지) → 재검토, …"처럼 한 줄로 요약하고, `trace[4].substeps`에 4개 기록(QA 추가 조사 요청 → 제조 추가 조사 → 원인분석 재검토 순위 → QA 재검토)이 `step`, `agent`, `action`, `tools`, `llm_used`, `elapsed_ms`로 들어간다. 5번의 `elapsed_ms`는 하위 기록의 합이다. `progress.steps_total`은 7.
 - `model_versions.cause_ranker`: 원인 후보 학습 재정렬(WBS 4.12) 모델 이름, 꺼져 있으면 `null`. 운영은 켜져 있고 `cause-lr-2026-12-01`(3~11월 학습, 2026-12-01 교체)이다. 손으로 정한 점수의 상위 3개 안에서만 순서를 바꾸고, 그 3개의 `score`는 모델 확률이 된다. 필드와 모양은 같다(결과 `results/20261120_cause_ranker_agent_v5.md`, 교체 근거 `results/20261201_retrain_v6.md`). 설정한 모델 파일을 읽지 못하면 분석을 멈추지 않고 규칙 순서로 계속하며 `cause_ranker`는 `null`, `warnings`에 `CAUSE_RANKER_UNAVAILABLE`이 들어간다.
+- `analysis_plan` (2026-12-02 추가): 오케스트레이터의 분석 경로. `{"route": "EXISTING_LOT", "label": "기존 판정 확인 경로", "reason": "같은 Lot에 QA 원인 판정 19건 (RMA-08668)", "lot_decisions": [{"rma_id", "cause_code"}]}`. `route`는 `REQUERY` / `EXISTING_LOT` / `STANDARD`.
+- `incident` (추가): 제조 에이전트의 판단. `{"status": "ONGOING", "basis": "…", "neighbor_returns": 2, "where": "OLE-02 ±2일", "containment": "같은 설비·자재를 공유한 Lot의 재고 출하 보류와 선별을 검토합니다"}`. `status`는 `ONGOING`(진행 중 사건) / `NEW`(새 사건) / `UNKNOWN`(Lot 없음). CS 화면에는 보이지 않는다.
+- `cause_comparison` (추가): 원인분석 에이전트의 1·2순위 비교, 후보가 1개면 `null`. `{"top", "runner_up", "margin": 0.07, "close_call": true, "only_top": ["공정 신호"], "only_runner_up": [], "why_top": "…", "tell_apart": [{"cause_code", "cause_name", "check": "원인별 필요 근거"}]}`. `close_call`은 점수 차 0.10 미만(2026-09~12: 1순위 정답 57.6%, 아니면 94.3%). CS 화면에는 보이지 않는다.
+- `qa_review.verdict` (추가): QA 판정. `{"status": "CLOSE_CALL", "label": "1·2순위 박빙, 확정 보류", "reason": "…", "next_checks": ["…"]}`. `review_note`는 이 판정으로 시작한다. 판정별 정확도는 `results/20261202_agent_roles_v6.md`.
+- `drafts.reply_mode` (추가): CS 회신 방향. `CAUSE_AREA`(원인 범주와 대책 준비 안내) / `INVESTIGATING`(조사 중 안내, 원인 범주 없음) / `SAMPLE_REQUEST`(불량 시료 회송·사용 조건 요청) / `REQUERY`(재질의).
 - `qa_review`: QA 에이전트의 판정(분석 전: 분석 수준·승인 필요 여부)과 검토(원인분석 후: 후보별 근거) 결과. `candidate_checks[].evidence_status`는 `SUFFICIENT`(확정에 필요한 근거 충분), `PARTIAL`(일부 있음, 예: 반송품 시험 대기), `INSUFFICIENT`(근거 부족). 기준은 원인별 필요 근거 규칙(`qa_causal_requirement`)이다.
 - `evidence[].type`: `SIMILAR_CASE`, `PROCESS_SIGNAL`, `EQUIPMENT_EVENT`, `INSPECTION`, `MATERIAL`, `SUPPLIER`, `NEIGHBOR_RETURNS`(재검토에서 찾은 인접 Lot 같은 증상 반품, `ref_id`는 가장 최근 반품), `PRIOR_QA_DECISION`(같은 생산 범위의 앞선 QA 원인 판정, `ref_id`는 그 반품. `existing_issue` 참고)
   - `SUPPLIER`: 이 Lot의 자재가 과거 확정 사례의 문제 자재와 같은 공급사·같은 종류의 다른 Lot이다. 참고 정보이며 점수와 QA 생산 근거에는 쓰지 않는다.
