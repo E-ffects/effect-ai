@@ -22,7 +22,7 @@ SPRING_ANALYSIS = {"status", "as_of", "mode", "result", "trace", "warnings", "la
 SPRING_SERVICE_ACTION = {"action_type", "board_qty", "basis", "similar_case_count", "expected_days"}
 RESULT_KEYS = {"classification", "qa_review", "trace_summary", "cause_candidates", "escape_candidates",
                "candidate_lots", "recurrence_check", "existing_issue", "similar_cases", "drafts",
-               "analysis_plan", "incident", "cause_comparison"}
+               "analysis_plan", "incident", "cause_comparison", "orchestration"}
 
 
 def load(rma_id):

@@ -18,6 +18,8 @@ reply) are written by the LLM (agents/llm.py) and fall back to templates when it
 LangSmith: set LANGSMITH_API_KEY (and LANGSMITH_PROJECT). The graph and every tool call are then traced, and
 the root run id is returned as langsmith_run_id.
 """
+import itertools
+import logging
 import operator
 import os
 import threading
@@ -34,7 +36,8 @@ from ..asof import analysis_start
 from ..domain_profile import get_profile
 from ..errors import AsOfInvalid, ClaimNotFound, InvalidInput, ServiceUnavailable, check_as_of
 
-PROMPT_VERSION = "agents-0.5"
+log = logging.getLogger(__name__)
+PROMPT_VERSION = "agents-0.6"
 RULES_VERSION = get_profile()["rules_version"]
 STEPS_TOTAL = 7   # the re-review loop is recorded inside step 5 (trace[4].substeps), so the screen keeps 7 steps
 # All LLM calls of one analysis share this many seconds (server limit 60 s, mode B): a slow LLM turns the rest of the
@@ -73,24 +76,49 @@ class AnalysisState(TypedDict, total=False):
     comparison: dict | None   # cause analysis: rank 1 against rank 2
     incident: dict        # manufacturing: ongoing incident or not, containment
     reply_mode: str       # CS: how the reply answers QA's verdict
+    mailbox: Annotated[list, operator.add]   # every message sent so far; agents read theirs (_inbox)
+    failed: Annotated[list, operator.add]    # agents that failed and were replaced by their defaults
     subtrace: Annotated[list, operator.add]   # re-review loop records, folded into step 5
     trace: Annotated[list, operator.add]
     warnings: Annotated[list, operator.add]
 
 
-def _msg(to, kind, content):
-    """One message of an agent to another, kept in the trace (trace[].messages). kind: REQUEST, REPORT, DECISION."""
-    return {"to": to, "type": kind, "content": content}
+def _msg(to, kind, content, data=None, reply_to=None):
+    """A message from one agent to another (trace[].messages). kind: REQUEST, REPORT, DECISION.
+    data: what the receiver acts on (it reads its inbox, not only the shared state); reply_to: the id of the request
+    this answers. The wrapper adds `from` and a run-wide `id` (order of sending)."""
+    m = {"to": to, "type": kind, "content": content}
+    if data is not None:
+        m["data"] = data
+    if reply_to is not None:
+        m["reply_to"] = reply_to
+    return m
+
+
+def _inbox(state, agent, kind=None, frm=None):
+    """Messages sent to this agent so far (oldest first), optionally of one type or from one agent."""
+    return [m for m in state.get("mailbox", []) if m["to"] == agent and (kind is None or m["type"] == kind)
+            and (frm is None or m["from"] == frm)]
+
+
+def _last(state, agent, kind=None, frm=None):
+    box = _inbox(state, agent, kind, frm)
+    return box[-1] if box else None
 
 
 ROUTES = {"REQUERY": "고객 재질의 경로", "EXISTING_LOT": "기존 판정 확인 경로", "STANDARD": "표준 분석 경로"}
+INCIDENT_NAMES = {"ONGOING": "진행 중 사건", "NEW": "새 사건", "UNKNOWN": "판단 보류"}
+RECURRENCE_NAMES = {"RECURRENCE": "재발", "PRE_ACTION_PRODUCT": "조치 전 생산품", "PENDING_CAUSE_REVIEW": "원인 재검토",
+                    "NOT_APPLICABLE": "대상 아님"}
+AGENT_NAMES = {"ORCHESTRATOR": "총괄", "QA": "QA", "MANUFACTURING": "제조", "CAUSE_ANALYSIS": "원인분석", "CS": "CS"}
 
 
 def plan(store, claim, classification):
-    """The orchestrator's own decision: which route this return takes.
-    REQUERY       intake symptom unknown: no re-review loop, the reply asks the customer first
-    EXISTING_LOT  QA already decided a cause on a return of the same lot: the cause agent checks that decision first
-                  (existing_issue), QA weighs it in its verdict (PRIOR_DECISION)
+    """The orchestrator's own decision: which route this return takes, and what it changes in the flow.
+    REQUERY       intake symptom unknown: cause candidates are for reference only, no re-review loop, and the
+                  manufacturing improvement step is skipped; the reply asks the customer first
+    EXISTING_LOT  QA already decided a cause on a return of the same lot: the cause agent is asked to check that
+                  decision first (existing_issue) and QA weighs it in its verdict (PRIOR_DECISION)
     STANDARD      the full flow with the re-review loop when QA asks for it"""
     lot_id = claim.get("lot_id")
     decided = store.applied_causes([lot_id]) if lot_id else []
@@ -100,26 +128,52 @@ def plan(store, claim, classification):
         route, why = "EXISTING_LOT", f"같은 Lot에 QA 원인 판정 {len(decided)}건 ({decided[-1]['rma_id']})"
     else:
         route, why = "STANDARD", "새 증상 정보와 Lot으로 전체 분석"
-    return {"route": route, "label": ROUTES[route], "reason": why,
+    skip = ["MANUFACTURING:개선안"] if route == "REQUERY" else []
+    return {"route": route, "label": ROUTES[route], "reason": why, "skip": skip,
             "lot_decisions": [{"rma_id": d["rma_id"], "cause_code": d["cause_code"]} for d in decided[-3:]]}
 
 
-def _agent(order, agent):
-    """Wrap a node: time it, append one trace entry, report progress.
+def _agent(order, agent, fallback=None):
+    """Wrap a node: time it, append one trace entry, deliver its messages, report progress.
 
     The node returns (update, action, tools) or (update, action, tools, llm_used).
-    Re-review loop: a node that sets update["_sub"] is recorded in `subtrace` (no step, no progress); the node that sets
-    update["_merge_sub"] gets those records as its `substeps`, so the loop shows as one step (5) on the 7-step screen."""
+    Messages (update["_messages"]) get the sender and a run-wide id and go to the shared mailbox, where the receivers
+    read them (_inbox). Re-review loop: a node that sets update["_sub"] is recorded in `subtrace` (no step, no
+    progress); the node that sets update["_merge_sub"] gets those records as its `substeps`, so the loop shows as one
+    step (5) on the 7-step screen.
+    fallback(state) -> update: this agent's failure does not stop the analysis (agent-level isolation); the step is
+    recorded as failed, the analysis goes on with these defaults and ends PARTIAL with AGENT_FAILED. Agents without a
+    fallback (orchestrator, cause analysis, QA review) are needed by every later step and fail the analysis."""
     def wrap(fn):
         def node(state, config):
             place = order(state) if callable(order) else order
             conf = config["configurable"]
             rt = conf["runtime"]
             started = time.perf_counter()
-            update, action, tools, *used = fn(state, rt, rt.store(state["as_of"], state["rma_id"]), conf["llm"])
+            failed = None
+            try:
+                update, action, tools, *used = fn(state, rt, rt.store(state["as_of"], state["rma_id"]), conf["llm"])
+            except Exception as exc:
+                if fallback is None:
+                    raise
+                log.exception("agent %s failed, analysis continues with defaults", agent)
+                failed = f"{type(exc).__name__}: {str(exc)[:160]}"
+                update, used = fallback(state), []
+                update.setdefault("_messages", []).append(
+                    _msg("ORCHESTRATOR", "REPORT", f"{AGENT_NAMES[agent]} 단계 실패({type(exc).__name__}), 기본값으로 계속"))
+                action, tools = f"실패: 기본값으로 계속 ({type(exc).__name__})", []
+                update["warnings"] = update.get("warnings", []) + ["AGENT_FAILED"]
+                update["failed"] = [agent]
+            seq = conf.get("seq")
+            messages = []
+            for m in update.pop("_messages", []):
+                messages.append({"id": seq() if seq else None, "from": agent, **m})
             entry = {"order": place, "agent": agent, "action": action, "tools": tools, "llm_used": bool(used and used[0]),
-                     "elapsed_ms": round((time.perf_counter() - started) * 1000),
-                     "messages": [{"from": agent, **m} for m in update.pop("_messages", [])]}
+                     "elapsed_ms": round((time.perf_counter() - started) * 1000), "messages": messages}
+            if failed:
+                entry["failed"] = failed
+            if messages:
+                update["mailbox"] = messages
             if update.pop("_sub", False):
                 return {**update, "subtrace": [{k: v for k, v in entry.items() if k != "order"}]}
             if update.pop("_merge_sub", False):
@@ -138,38 +192,63 @@ def _agent(order, agent):
     return wrap
 
 
+def _names(rt, codes, table="causes", field="cause_name"):
+    return ", ".join(rt.masters[table].get(c, {}).get(field, c) for c in codes)
+
+
 @_agent(1, "ORCHESTRATOR")
 def orchestrator(state, rt, store, outcome):
     claim = store.claim(state["rma_id"])
     classification = cs.classification(rt.masters, store, claim)
     route = plan(store, claim, classification)
-    messages = [_msg("QA", "REQUEST", "분석 수준(심각도·특별특성) 판정 요청"),
-                _msg("MANUFACTURING", "REQUEST", f"Lot {claim.get('lot_id') or '미상'} 공정·검사·자재 추적 요청")]
+    messages = [_msg("QA", "REQUEST", "분석 수준(심각도·특별특성) 판정 요청", {"rma_id": claim["rma_id"]}),
+                _msg("MANUFACTURING", "REQUEST", f"Lot {claim.get('lot_id') or '미상'} 공정·검사·자재 추적 요청",
+                     {"lot_id": claim.get("lot_id")})]
     if route["route"] == "EXISTING_LOT":
-        messages.append(_msg("CAUSE_ANALYSIS", "REQUEST", f"같은 Lot의 QA 판정({route['lot_decisions'][-1]['cause_code']})을 먼저 대조"))
+        last = route["lot_decisions"][-1]
+        messages.append(_msg("CAUSE_ANALYSIS", "REQUEST",
+                             f"같은 Lot의 QA 판정({rt.masters['causes'].get(last['cause_code'], {}).get('cause_name', last['cause_code'])}, "
+                             f"{last['rma_id']})을 먼저 대조", {"lot_decisions": route["lot_decisions"]}))
+    if route["skip"]:
+        messages.append(_msg("MANUFACTURING", "DECISION", "재질의 경로: 개선안 단계 생략", {"skip": route["skip"]}))
     return ({"claim": claim, "classification": classification, "plan": route, "_messages": messages},
-            f"as_of 고정, CS 분류 결과({classification['minor_code']}) 수신 → {route['label']} ({route['reason']})",
+            f"as_of 고정, CS 분류 결과({classification.get('minor_name') or classification['minor_code']}) 수신 → "
+            f"{route['label']} ({route['reason']})",
             ["claim", "intake", "applied_causes"])
 
 
-@_agent(2, "QA")
+def _triage_fallback(state):
+    return {"triage": {"severity": None, "characteristic_symbol": None, "analysis_level": "L2", "needs_approval": False,
+                       "approval_reasons": [], "rationale": "QA 판정 실패: 임시 L2", "provisional": True}}
+
+
+@_agent(2, "QA", fallback=_triage_fallback)
 def qa_triage(state, rt, store, outcome):
+    req = _last(state, "QA", "REQUEST", "ORCHESTRATOR")
     t = qa.triage(store, state["claim"])
-    msg = _msg("ORCHESTRATOR", "REPORT", f"분석 수준 {t['analysis_level']}" + (", 사람 승인 필요" if t["needs_approval"] else ""))
+    msg = _msg("ORCHESTRATOR", "REPORT", f"분석 수준 {t['analysis_level']}" + (", 사람 승인 필요" if t["needs_approval"] else ""),
+               {"analysis_level": t["analysis_level"], "needs_approval": t["needs_approval"]}, req and req["id"])
     return {"triage": t, "_messages": [msg]}, f"분석 수준 판정 {t['analysis_level']} ({t['rationale']})", ["triage_rules"]
 
 
-@_agent(3, "MANUFACTURING")
+def _trace_fallback(state):
+    return {"lot_trace": {"lot_id": None, "steps": [], "inspections": {}, "materials": []}, "warnings": ["NO_LOT"]}
+
+
+@_agent(3, "MANUFACTURING", fallback=_trace_fallback)
 def mfg_trace(state, rt, store, outcome):
-    lot = manufacturing.trace(rt.masters, store, rt.baseline, state["claim"])
-    flagged = [s["process_id"] for s in lot["steps"] if s["signal"] != "none"]
-    action = (f"Lot {lot['lot_id']} 추적: 공정 {len(lot['steps'])}단계 (이상 신호 {', '.join(flagged) or '없음'}), "
+    req = _last(state, "MANUFACTURING", "REQUEST", "ORCHESTRATOR")
+    claim = dict(state["claim"], lot_id=(req or {}).get("data", {}).get("lot_id", state["claim"].get("lot_id")))
+    lot = manufacturing.trace(rt.masters, store, rt.baseline, claim)
+    flagged = list(dict.fromkeys(s["process_id"] for s in lot["steps"] if s["signal"] != "none"))
+    names = _names(rt, flagged, "processes", "process_name")
+    action = (f"Lot {lot['lot_id']} 추적: 공정 {len(lot['steps'])}단계 (이상 신호 {names or '없음'}), "
               f"검사 {sum(len(v) for v in lot['inspections'].values())}대, 자재 {len(lot['materials'])}건"
               if lot["lot_id"] else "Lot 정보 없음: 공정·검사 추적 생략")
     warnings = [] if lot["lot_id"] else ["NO_LOT"]
-    names = list(dict.fromkeys(rt.masters["processes"].get(p, {}).get("process_name", p) for p in flagged))
-    msg = _msg("CAUSE_ANALYSIS", "REPORT", f"이상 신호 공정: {', '.join(names) or '없음'}" if lot["lot_id"]
-               else "Lot 정보 없음, 공정 근거 없이 판단 필요")
+    msg = _msg("CAUSE_ANALYSIS", "REPORT", f"이상 신호 공정: {names or '없음'}" if lot["lot_id"]
+               else "Lot 정보 없음, 공정 근거 없이 판단 필요", {"lot_id": lot["lot_id"], "flagged_processes": flagged},
+               req and req["id"])
     return ({"lot_trace": lot, "warnings": warnings, "_messages": [msg]}, action,
             ["lot_process_history", "process_signals", "equipment_events", "lot_tests", "material_usage"])
 
@@ -185,27 +264,41 @@ def cause_node(state, rt, store, outcome):
     warnings = [] if candidates else ["NO_CONFIRMED_CASE"]
     if state["classification"].get("minor_code") in cs.NOT_CLASSIFIED:
         warnings.append("SYMPTOM_NOT_CONFIRMED")  # candidates are for reference until the customer answers
-    top = ", ".join(c["cause_code"] for c in candidates) or "없음"
+    top = ", ".join(c["cause_name"] for c in candidates) or "없음"
     learned = ranker.active()
     how = f", 상위 3개는 학습 모델({learned.name})로 재정렬" if learned and len(candidates) > 1 else ""
     if issue:
-        how += (f", {issue['where']}에 QA 판정 {issue['base_rma_id']}({issue['cause_code']}) 있음"
+        how += (f", {issue['where']}에 QA 판정 {issue['base_rma_id']}({issue['cause_name']}) 있음"
                 + (f" → {issue['original_rank']}순위에서 1순위로" if promoted else ""))
     comparison = cause_analysis.compare(rt.masters, candidates)
     if comparison:
         how += f", 1·2순위 차 {comparison['margin']:.2f}" + (" (박빙)" if comparison["close_call"] else "")
+    mfg = _last(state, "CAUSE_ANALYSIS", "REPORT", "MANUFACTURING")
     msg = _msg("QA", "REPORT", (f"1순위 {candidates[0]['cause_name']}: {comparison['why_top']}" if comparison else
-                               f"후보 {len(candidates)}개") if candidates else "확정 사례가 없어 후보 없음")
+                               f"후보 {len(candidates)}개") if candidates else "확정 사례가 없어 후보 없음",
+               {"order": [c["cause_code"] for c in candidates], "close_call": bool(comparison and comparison["close_call"])},
+               mfg and mfg["id"])
+    messages = [msg]
+    req = _last(state, "CAUSE_ANALYSIS", "REQUEST", "ORCHESTRATOR")
+    if req:  # the orchestrator asked to check the lot's QA decision first
+        same = issue and issue["match"] == "SAME_LOT"
+        messages.append(_msg("ORCHESTRATOR", "REPORT",
+                             (f"같은 Lot 판정 대조: {issue['cause_name']}이 후보에 있어 "
+                              + ("1순위로 올림" if promoted else "이미 1순위") if same else
+                              "같은 Lot 판정 원인이 이번 상위 3개 후보에 없어 반영하지 않음"),
+                             {"existing_issue": bool(same), "promoted": bool(promoted)}, req["id"]))
     return ({"candidates": candidates, "similar": similar, "warnings": warnings, "existing_issue": issue,
-             "comparison": comparison, "_messages": [msg]},
+             "comparison": comparison, "_messages": messages},
             f"이전 사례 {len(store.past_cases(state['claim'].get('intake_label')))}건으로 원인 후보 순위: {top}{how}",
             ["past_cases", "similar_cases", "process_signals", "applied_causes"], outcome.n_used > before)
 
 
 def needs_recheck(state, review):
-    """QA asks for a re-review once: the leading candidate is not proven yet and there is something to compare it with."""
+    """QA asks for a re-review once: the leading candidate is not proven yet and there is something to compare it with.
+    Never on the re-query route (the symptom is not known, so "same symptom" returns cannot be counted)."""
     checks = review["candidate_checks"]
     return (not state.get("rechecked") and len(state["candidates"]) > 1 and bool(state["lot_trace"].get("lot_id"))
+            and state["plan"]["route"] != "REQUERY"
             and state["claim"].get("intake_label") not in cs.NOT_CLASSIFIED   # "same symptom" needs a known symptom
             and checks[0]["evidence_status"] != "SUFFICIENT")
 
@@ -219,14 +312,21 @@ def qa_review(state, rt, store, outcome):
         top = review["candidate_checks"][0]
         missing = ", ".join(m.split(" (")[0] for m in top["missing"]) or "근거 일부"
         msg = _msg("MANUFACTURING", "REQUEST", f"1순위 {state['candidates'][0]['cause_name']} 근거 부족({missing}): "
-                   "후보별 공유 설비·자재 인접 Lot의 같은 증상 반품과 진행 중 사건 여부 조사")
+                   "후보별 공유 설비·자재 인접 Lot의 같은 증상 반품과 진행 중 사건 여부 조사",
+                   {"investigation": "neighbor_returns", "causes": [c["cause_code"] for c in state["candidates"]],
+                    "missing": top["missing"]})
         return ({"qa_review": review, "recurrence": recurrence, "recheck_requested": True, "_sub": True, "_messages": [msg]},
                 f"1순위 {state['candidates'][0]['cause_name']} 근거 {top['evidence_status']} ({missing} 부족) "
                 "→ 제조 에이전트에 후보별 추가 조사 요청", ["causal_requirements", "item_lab_tests"])
     before = outcome.n_used
-    incident = state.get("incident") or manufacturing.incident(
-        rt.masters, store, state["claim"], state["lot_trace"], state["candidates"], state.get("neighbors"),
-        state.get("existing_issue"))
+    messages = []
+    incident = state.get("incident")
+    if not incident:  # no loop: QA asks manufacturing directly whether this is an ongoing incident
+        incident = manufacturing.incident(rt.masters, store, state["claim"], state["lot_trace"], state["candidates"],
+                                          state.get("neighbors"), state.get("existing_issue"))
+        messages.append(_msg("MANUFACTURING", "REQUEST",
+                             f"진행 중 사건 여부 확인 → {INCIDENT_NAMES[incident['status']]}: {incident['basis']}",
+                             {"incident": incident["status"]}))
     comparison = cause_analysis.compare(rt.masters, state["candidates"])
     review["verdict"] = qa.verdict(state["candidates"], review["candidate_checks"], state["classification"], incident,
                                    state.get("existing_issue"), comparison)
@@ -234,11 +334,11 @@ def qa_review(state, rt, store, outcome):
     review["review_note"] = f"QA 판정: {v['label']}. {v['reason']}. 다음 확인: {', '.join(v['next_checks'][:3])}. " + review["review_note"]
     qa.note_with_llm(review, state["candidates"], outcome)
     verdict = (f", 판정: {v['label']}" + (", 사람 승인 요청 (L3)" if review["needs_approval"] else ", QA 확인 대상")
-               + f", 재발 판정 {recurrence['status']}")
-    messages = [_msg("CS", "DECISION", f"{v['label']}: {v['reason']}"),
-                _msg("MANUFACTURING", "DECISION", f"다음 확인: {', '.join(v['next_checks'][:2])}")]
-    if not state.get("incident"):
-        messages.insert(0, _msg("MANUFACTURING", "REQUEST", f"진행 중 사건 여부 확인 → {incident['status']}: {incident['basis']}"))
+               + f", 재발 판정 {RECURRENCE_NAMES.get(recurrence['status'], recurrence['status'])}")
+    answered = _last(state, "QA", "REPORT", "CAUSE_ANALYSIS")
+    messages += [_msg("CS", "DECISION", f"{v['label']}: {v['reason']}", {"verdict": v}, answered and answered["id"]),
+                 _msg("MANUFACTURING", "DECISION", f"다음 확인: {', '.join(v['next_checks'][:2])}",
+                      {"next_checks": v["next_checks"], "incident": incident["status"]})]
     update = {"qa_review": review, "recurrence": recurrence, "recheck_requested": False, "incident": incident,
               "comparison": comparison, "_messages": messages}
     if state.get("rechecked"):
@@ -251,76 +351,155 @@ def qa_review(state, rt, store, outcome):
     return (update, action, ["causal_requirements", "item_lab_tests", "recurrence_check"], outcome.n_used > before)
 
 
-@_agent(5, "MANUFACTURING")
+def _investigate_fallback(state):
+    incident = {"status": "UNKNOWN", "basis": "제조 추가 조사 실패", "neighbor_returns": 0, "where": None,
+                "containment": "이 Lot 재고를 선별하고, 조사를 다시 실행해 범위를 정합니다"}
+    return {"neighbors": {}, "incident": incident, "_sub": True,
+            "_messages": [_msg("CAUSE_ANALYSIS", "REPORT", "추가 조사 실패: 인접 반품 없이 재정렬",
+                               {"neighbors": {}, "incident": "UNKNOWN"})]}
+
+
+@_agent(5, "MANUFACTURING", fallback=_investigate_fallback)
 def mfg_investigate(state, rt, store, outcome):
-    found = manufacturing.neighbor_returns(rt.masters, store, state["claim"], state["lot_trace"], state["candidates"])
+    req = _last(state, "MANUFACTURING", "REQUEST", "QA")
+    asked = set((req or {}).get("data", {}).get("causes") or [c["cause_code"] for c in state["candidates"]])
+    targets = [c for c in state["candidates"] if c["cause_code"] in asked]
+    found = manufacturing.neighbor_returns(rt.masters, store, state["claim"], state["lot_trace"], targets)
     names = {c["cause_code"]: c["cause_name"] for c in state["candidates"]}
     summary = ", ".join(f"{names[k]} {v['count']}건" for k, v in found.items())
     incident = manufacturing.incident(rt.masters, store, state["claim"], state["lot_trace"], state["candidates"], found,
                                       state.get("existing_issue"))
     weak = [names[k] for k, v in found.items() if 0 < v["count"] < cause_analysis.RECHECK_MIN_NEIGHBORS]
-    msg = _msg("CAUSE_ANALYSIS", "REPORT", f"{'진행 중 사건' if incident['status'] == 'ONGOING' else '진행 중 사건 아님'}: "
-               f"{incident['basis']}" + (f". 인접 반품이 1건뿐인 후보({', '.join(weak)})는 반영하지 않음" if weak else ""))
+    status = INCIDENT_NAMES[incident["status"]]
+    msg = _msg("CAUSE_ANALYSIS", "REPORT", f"{status}: {incident['basis']}"
+               + (f". 인접 반품이 1건뿐인 후보({', '.join(weak)})는 반영하지 않음" if weak else ""),
+               {"neighbors": found, "incident": incident["status"]}, req and req["id"])
     return ({"neighbors": found, "incident": incident, "_sub": True, "_messages": [msg]},
-            f"QA 요청 추가 조사: 후보별 공유 설비·자재 인접 Lot의 같은 증상 반품 ({summary}) → "
-            f"{'진행 중 사건' if incident['status'] == 'ONGOING' else '진행 중 사건 아님'}",
+            f"QA 요청 추가 조사: 후보별 공유 설비·자재 인접 Lot의 같은 증상 반품 ({summary}) → {status}",
             ["equipment_runs", "material_lot_users", "lot_returns"])
 
 
-@_agent(5, "CAUSE_ANALYSIS")
+def _recheck_fallback(state):
+    return {"rechecked": True, "recheck_note": "재정렬 실패, 순위 유지", "_sub": True,
+            "_messages": [_msg("QA", "REPORT", "재정렬 실패: 원래 순위 유지", {"order": [c["cause_code"] for c in state["candidates"]],
+                                                                        "top_changed": False})]}
+
+
+@_agent(5, "CAUSE_ANALYSIS", fallback=_recheck_fallback)
 def cause_recheck(state, rt, store, outcome):
+    report = _last(state, "CAUSE_ANALYSIS", "REPORT", "MANUFACTURING")
+    neighbors = (report or {}).get("data", {}).get("neighbors", state.get("neighbors", {}))  # what manufacturing sent
     candidates = [dict(c, evidence=list(c["evidence"])) for c in state["candidates"]]
     first = candidates[0]["cause_name"]
-    changed = cause_analysis.recheck(candidates, state["neighbors"], state["qa_review"]["candidate_checks"])
+    changed = cause_analysis.recheck(candidates, neighbors, state["qa_review"]["candidate_checks"])
     changed = cause_analysis.promote(candidates, state.get("existing_issue")) or changed  # QA's own decision stays first
     before = outcome.n_used
     if changed:  # explanations may refer to ranks: rewrite them for the new order
         cause_analysis.explain_with_llm(candidates, state["claim"], state["classification"], outcome)
-    order = ", ".join(c["cause_code"] for c in candidates)
+    order = ", ".join(c["cause_name"] for c in candidates)
     action = (f"재검토 순위: {order} (1순위 {first} → {candidates[0]['cause_name']})" if candidates[0]["cause_name"] != first
               else f"재검토 순위: {order} (1순위 유지)" if not changed else f"재검토 순위: {order} (1순위 유지, 하위 순서 변경)")
     note = f"1순위 {first} → {candidates[0]['cause_name']}" if candidates[0]["cause_name"] != first else "1순위 유지"
     comparison = cause_analysis.compare(rt.masters, candidates)
-    msg = _msg("QA", "REPORT", f"재정렬: {note}" + (f", {comparison['why_top']}" if comparison else ""))
+    msg = _msg("QA", "REPORT", f"재정렬: {note}" + (f", {comparison['why_top']}" if comparison else ""),
+               {"order": [c["cause_code"] for c in candidates], "top_changed": candidates[0]["cause_name"] != first},
+               report and report["id"])
     return ({"candidates": candidates, "rechecked": True, "recheck_note": note, "comparison": comparison, "_sub": True,
              "_messages": [msg]}, action, ["neighbor_returns", "causal_requirements"], outcome.n_used > before)
 
 
-@_agent(6, "MANUFACTURING")
+def _improvement_fallback(state):
+    return {"escapes": [], "improvement": {"process": [], "inspection": []},
+            "candidate_lots": {"window_hours": manufacturing.SHARED_WINDOW_HOURS, "total": 0, "items": []}}
+
+
+def _open_requests(state, agent):
+    """Requests to this agent that nobody has answered yet."""
+    answered = {m.get("reply_to") for m in state.get("mailbox", [])}
+    return [m for m in _inbox(state, agent, "REQUEST") if m["id"] not in answered]
+
+
+@_agent(6, "MANUFACTURING", fallback=_improvement_fallback)
 def mfg_improvement(state, rt, store, outcome):
+    incident = state["incident"]
+    decision = _last(state, "MANUFACTURING", "DECISION", "QA")
+    # QA asked during its review whether this is an ongoing incident (no re-review loop): answer it formally
+    answers = [_msg("QA", "REPORT", f"{INCIDENT_NAMES[incident['status']]}: {incident['basis']}",
+                    {"incident": incident["status"], "neighbor_returns": incident["neighbor_returns"]}, r["id"])
+               for r in _open_requests(state, "MANUFACTURING") if r["from"] == "QA" and "incident" in r.get("data", {})]
+    skip = _last(state, "MANUFACTURING", "DECISION", "ORCHESTRATOR")
+    if skip and "MANUFACTURING:개선안" in skip.get("data", {}).get("skip", []):
+        msg = _msg("CS", "REPORT", f"격리 조치: {incident['containment']}", {"containment": incident["containment"]},
+                   decision and decision["id"])
+        return ({**_improvement_fallback(state), "_messages": answers + [msg]},
+                f"총괄 지시({state['plan']['label']})로 개선안 생략, 격리: {incident['containment']}", [])
     escape_list = manufacturing.escapes(rt.masters, store, state["claim"], state["lot_trace"], state["candidates"])
     lots, total = manufacturing.candidate_lots(rt.masters, store, state["claim"], state["lot_trace"], state["candidates"])
-    plan = manufacturing.improvement(rt.masters, state["candidates"], escape_list)
+    improvement = manufacturing.improvement(rt.masters, state["candidates"], escape_list)
     before = outcome.n_used
-    manufacturing.improve_with_llm(plan, state["candidates"], escape_list, outcome)
-    targets = [c["cause_code"] for c in state["candidates"][:1]] + [e["escape_code"] for e in escape_list]
+    manufacturing.improve_with_llm(improvement, state["candidates"], escape_list, outcome)
+    targets = [c["cause_name"] for c in state["candidates"][:1]] + [
+        rt.masters["escapes"].get(e["escape_code"], {}).get("escape_name", e["escape_code"]) for e in escape_list]
     candidate = {"window_hours": manufacturing.SHARED_WINDOW_HOURS, "total": total, "items": lots}
-    incident = state["incident"]
-    msg = _msg("CS", "REPORT", f"격리 조치: {incident['containment']}")
-    return ({"escapes": escape_list, "improvement": plan, "candidate_lots": candidate, "_messages": [msg]},
+    msg = _msg("CS", "REPORT", f"격리 조치: {incident['containment']}", {"containment": incident["containment"]},
+               decision and decision["id"])
+    return ({"escapes": escape_list, "improvement": improvement, "candidate_lots": candidate, "_messages": answers + [msg]},
             f"공정·검사 개선안 초안 ({', '.join(targets) or '대상 없음'}), 공통점 있는 다른 Lot {total}개, "
             f"격리: {incident['containment']}",
             ["escape_assessment", "detection_rate", "standard_actions", "candidate_lots"],
             outcome.n_used > before)
 
 
-@_agent(7, "CS")
+def _reply_fallback(state):
+    return {"customer_reply": "불량 통보 확인했습니다. 내용을 확인한 뒤 회신드리겠습니다.", "service_action": None,
+            "reply_mode": "INVESTIGATING"}
+
+
+@_agent(7, "CS", fallback=_reply_fallback)
 def cs_reply(state, rt, store, outcome):
-    mode = cs.reply_mode(state["qa_review"].get("verdict"))
+    decision = _last(state, "CS", "DECISION", "QA")   # QA's verdict, as QA sent it
+    verdict = (decision or {}).get("data", {}).get("verdict") or state["qa_review"].get("verdict")
+    mode = cs.reply_mode(verdict)
     template = cs.reply_draft(rt.masters, state["claim"], state["classification"], state["candidates"], state["qa_review"])
     before = outcome.n_used
     text = cs.reply_with_llm(template, state["claim"], state["classification"], state["candidates"],
                              state["qa_review"], outcome)
     proposal = cs.service_action(store, state["claim"], state["candidates"], state["similar"])
     history = cs.customer_history(store, state["claim"])
-    messages = [_msg("ORCHESTRATOR", "REPORT", f"회신 방향: {cs.REPLY_MODES[mode]} (QA 판정 {state['qa_review']['verdict']['label']})")]
+    label = (verdict or {}).get("label", "없음")
+    messages = [_msg("ORCHESTRATOR", "REPORT", f"회신 방향: {cs.REPLY_MODES[mode]} (QA 판정 {label})",
+                     {"reply_mode": mode}, decision and decision["id"])]
     if history["count"]:
-        messages.append(_msg("QA", "REPORT", f"이 고객 최근 {history['days']}일 같은 증상 반품 {history['count']}건: 우선 대응 검토"))
+        messages.append(_msg("QA", "REPORT", f"이 고객 최근 {history['days']}일 같은 증상 반품 {history['count']}건: 우선 대응 검토",
+                             {"customer_recent_same_symptom": history["count"]}))
     return ({"customer_reply": text, "service_action": proposal, "reply_mode": mode, "_messages": messages},
-            f"QA 판정({state['qa_review']['verdict']['label']})에 맞춰 회신 초안 작성: {cs.REPLY_MODES[mode]}"
+            f"QA 판정({label})에 맞춰 회신 초안 작성: {cs.REPLY_MODES[mode]}"
             + (f", 처리방안 제안 {proposal['action_name']}" if proposal else ""),
             ["reply_template", "service_actions", "recent_same_symptom"],
             outcome.n_used > before)
+
+
+def orchestration(state, trace):
+    """How the agents worked together in this analysis, for the screen's collaboration map (result.orchestration)."""
+    msgs = [m for t in trace for m in t.get("messages", [])]
+    loop = next((t for t in trace if t.get("substeps")), None)
+    requests = [m for m in msgs if m["type"] == "REQUEST"]
+    answered = {m.get("reply_to") for m in msgs if m.get("reply_to") is not None}
+    first_request = next((m for m in msgs if m["from"] == "QA" and m["to"] == "MANUFACTURING" and m["type"] == "REQUEST"
+                          and m.get("data", {}).get("investigation")), None)
+    return {
+        "route": state["plan"]["route"], "label": state["plan"]["label"], "reason": state["plan"]["reason"],
+        "path": [{"step": i, "agent": t["agent"], **({"substeps": [s["agent"] for s in t["substeps"]]} if t.get("substeps") else {}),
+                  **({"failed": True} if t.get("failed") else {})} for i, t in enumerate(trace, 1)],
+        "parallel": [["QA", "MANUFACTURING"]],   # steps 2 and 3 run at the same time
+        "loop": {"ran": bool(loop), "reason": first_request["content"] if first_request else None,
+                 "top_changed": bool(loop) and state.get("recheck_note", "").startswith("1순위") and "유지" not in state.get("recheck_note", ""),
+                 "note": state.get("recheck_note")},
+        "skipped": state["plan"].get("skip", []),
+        "failed": list(dict.fromkeys(state.get("failed", []))),
+        "messages": len(msgs), "requests": len(requests),
+        "answered": sum(1 for m in requests if m.get("id") in answered),
+    }
 
 
 def build_graph():
@@ -492,6 +671,16 @@ def triage(rma_id, as_of=None):
     return {**proposal, "as_of": as_of}
 
 
+def _counter():
+    """Run-wide message ids (parallel agents send at the same time)."""
+    count, lock = itertools.count(1), threading.Lock()
+
+    def next_id():
+        with lock:
+            return next(count)
+    return next_id
+
+
 def run_analysis(rma_id, as_of=None, mode="B", top_k=3, on_progress=None):
     """Analyse one return. Returns the 3-3 response fields: result, trace, warnings, ... (spec docs/api_spec.md).
 
@@ -521,7 +710,7 @@ def run_analysis(rma_id, as_of=None, mode="B", top_k=3, on_progress=None):
     started = time.perf_counter()
     state = GRAPH.invoke(
         {"rma_id": rma_id, "as_of": as_of, "mode": mode, "top_k": top_k, "trace": [], "warnings": warnings},
-        config={"configurable": {"runtime": rt, "progress": progress, "llm": outcome}, "run_id": run_id,
+        config={"configurable": {"runtime": rt, "progress": progress, "llm": outcome, "seq": _counter()}, "run_id": run_id,
                 "run_name": f"rma_analysis {rma_id}", "tags": [f"mode:{mode}", RULES_VERSION],
                 "metadata": {"rma_id": rma_id, "as_of": as_of, "mode": mode}})
     claim = state["claim"]
@@ -536,7 +725,8 @@ def run_analysis(rma_id, as_of=None, mode="B", top_k=3, on_progress=None):
     if ranker.problem():
         warnings.append("CAUSE_RANKER_UNAVAILABLE")  # configured model not loaded; candidates in rule order
     return {
-        "rma_id": rma_id, "as_of": as_of, "mode": mode, "status": "PARTIAL" if outcome.failed else "SUCCEEDED",
+        "rma_id": rma_id, "as_of": as_of, "mode": mode,
+        "status": "PARTIAL" if outcome.failed or state.get("failed") else "SUCCEEDED",
         "result": {
             "classification": state["classification"],
             "qa_review": state["qa_review"],
@@ -551,6 +741,7 @@ def run_analysis(rma_id, as_of=None, mode="B", top_k=3, on_progress=None):
             "analysis_plan": state["plan"],
             "incident": state["incident"],
             "cause_comparison": state.get("comparison"),
+            "orchestration": orchestration(state, trace),
             "drafts": {"customer_reply": state["customer_reply"], "improvement": state["improvement"],
                        "service_action": state["service_action"], "reply_mode": state["reply_mode"]},
         },

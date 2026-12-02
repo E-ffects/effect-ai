@@ -22,7 +22,8 @@ def test_every_agent_decides_and_talks(example):
     senders = set()
     for step in example["trace"]:
         for m in step["messages"]:
-            assert set(m) == {"from", "to", "type", "content"} and m["from"] in AGENTS and m["to"] in AGENTS
+            assert {"id", "from", "to", "type", "content"} <= set(m) <= {"id", "from", "to", "type", "content", "data", "reply_to"}
+            assert m["from"] in AGENTS and m["to"] in AGENTS
             assert m["type"] in ("REQUEST", "REPORT", "DECISION") and m["from"] != m["to"]
             senders.add(m["from"])
     assert senders == AGENTS   # all five roles send something
@@ -108,3 +109,64 @@ def test_no_candidate_keeps_the_lot_but_no_scope():
     from rma_agent.agents import manufacturing
     out = manufacturing.incident({}, None, {}, {"lot_id": "LT-00001"}, [])
     assert out["status"] == "UNKNOWN" and "원인 후보가 없어" in out["basis"] and "LT-00001" in out["containment"]
+
+
+
+def test_requests_are_answered_by_their_receiver(example):
+    """agents-0.6: a message is a handoff. The re-review chain on RMA-08927: QA asks manufacturing (with the causes to
+    look at), manufacturing answers that request with its counts, cause analysis re-ranks from what manufacturing sent
+    and answers it, QA sends its verdict to CS, CS answers with its reply mode."""
+    msgs = {m["id"]: m for t in example["trace"] for m in t["messages"]}
+    assert sorted(msgs) == list(range(1, len(msgs) + 1))            # run-wide ids, no gaps
+    ask = next(m for m in msgs.values() if m["from"] == "QA" and m["to"] == "MANUFACTURING" and m["type"] == "REQUEST"
+               and m.get("data", {}).get("investigation"))
+    report = next(m for m in msgs.values() if m.get("reply_to") == ask["id"])
+    assert report["from"] == "MANUFACTURING" and report["to"] == "CAUSE_ANALYSIS" and "neighbors" in report["data"]
+    rerank = next(m for m in msgs.values() if m.get("reply_to") == report["id"])
+    assert rerank["from"] == "CAUSE_ANALYSIS" and rerank["to"] == "QA" and rerank["data"]["order"]
+    verdict = next(m for m in msgs.values() if m["from"] == "QA" and m["to"] == "CS" and m["type"] == "DECISION")
+    assert verdict["data"]["verdict"]["status"] == example["result"]["qa_review"]["verdict"]["status"]
+    cs_answer = next(m for m in msgs.values() if m.get("reply_to") == verdict["id"])
+    assert cs_answer["from"] == "CS" and cs_answer["data"]["reply_mode"] == example["result"]["drafts"]["reply_mode"]
+    # every request from the orchestrator is answered
+    for m in msgs.values():
+        if m["from"] == "ORCHESTRATOR" and m["type"] == "REQUEST":
+            assert any(x.get("reply_to") == m["id"] for x in msgs.values()), m["content"]
+
+
+def test_orchestration_summary(example):
+    o = example["result"]["orchestration"]
+    assert o["route"] == "EXISTING_LOT" and o["parallel"] == [["QA", "MANUFACTURING"]]
+    assert [s["agent"] for s in o["path"]] == ["ORCHESTRATOR", "QA", "MANUFACTURING", "CAUSE_ANALYSIS", "QA",
+                                               "MANUFACTURING", "CS"]
+    assert o["path"][4]["substeps"] == ["QA", "MANUFACTURING", "CAUSE_ANALYSIS", "QA"]
+    assert o["loop"]["ran"] and o["loop"]["reason"] and o["failed"] == [] and o["requests"] == o["answered"]
+
+
+def test_every_request_is_answered_without_the_loop():
+    """RMA-07208 (no re-review loop): QA asks manufacturing about the incident during its review; manufacturing answers."""
+    o = run_analysis("RMA-07208")["result"]["orchestration"]
+    assert not o["loop"]["ran"] and o["requests"] == o["answered"]
+
+
+def test_requery_route_changes_the_flow():
+    """The orchestrator's route changes what runs: no re-review loop and no improvement step on the re-query route."""
+    out = run_analysis("RMA-07936")
+    o, r = out["result"]["orchestration"], out["result"]
+    assert o["route"] == "REQUERY" and o["skipped"] == ["MANUFACTURING:개선안"] and not o["loop"]["ran"]
+    assert r["improvement"] == {"process": [], "inspection": []} if "improvement" in r else True
+    assert r["drafts"]["improvement"] == {"process": [], "inspection": []} and "개선안 생략" in out["trace"][5]["action"]
+
+
+def test_one_agent_failing_does_not_stop_the_analysis(monkeypatch):
+    """Agent-level isolation: the improvement step fails, the rest of the analysis is still returned (PARTIAL)."""
+    from rma_agent.agents import manufacturing
+
+    def boom(*a, **k):
+        raise RuntimeError("standard action table unreadable")
+    monkeypatch.setattr(manufacturing, "improvement", boom)
+    out = run_analysis("RMA-08927")
+    assert out["status"] == "PARTIAL" and "AGENT_FAILED" in out["warnings"]
+    assert out["result"]["orchestration"]["failed"] == ["MANUFACTURING"]
+    assert out["trace"][5]["failed"].startswith("RuntimeError") and out["result"]["cause_candidates"]
+    assert out["result"]["drafts"]["customer_reply"] and out["result"]["drafts"]["improvement"]["process"] == []
