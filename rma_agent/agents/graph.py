@@ -31,7 +31,7 @@ from langgraph.graph import END, START, StateGraph
 
 from . import cause_analysis, cs, llm, manufacturing, qa
 from .runtime import get_runtime
-from .. import privacy, ranker
+from .. import privacy, ranker, similar_rank
 from ..asof import analysis_start
 from ..domain_profile import get_profile
 from ..errors import AsOfInvalid, ClaimNotFound, InvalidInput, ServiceUnavailable, check_as_of
@@ -633,6 +633,15 @@ def run_follow_up(rma_id, cause_code, as_of=None):
             "elapsed_ms": round((time.perf_counter() - started) * 1000)}
 
 
+def tracing_status():
+    """For /status: whether analyses are traced to LangSmith (a run ID is stored per analysis) and to which project.
+    Reads the settings only; the API key is never returned."""
+    key = bool(os.environ.get("LANGSMITH_API_KEY"))
+    flag = os.environ.get("LANGSMITH_TRACING")
+    on = key and (flag is None or flag.lower() == "true")
+    return {"langsmith": on, "project": (os.environ.get("LANGSMITH_PROJECT") or "default") if on else None}
+
+
 def _tracing_on():
     if os.environ.get("LANGSMITH_API_KEY") and "LANGSMITH_TRACING" not in os.environ:
         os.environ["LANGSMITH_TRACING"] = "true"
@@ -776,7 +785,8 @@ def run_analysis(rma_id, as_of=None, mode="B", top_k=3, on_progress=None):
         "warnings": warnings,
         "langsmith_run_id": str(run_id) if tracing else None,
         "model_versions": {"llm": llm.model_name(), "prompt": PROMPT_VERSION, "rules": RULES_VERSION,
-                           "cause_ranker": ranker.active().name if ranker.active() else None},
+                           "cause_ranker": ranker.active().name if ranker.active() else None,
+                           "similar_model": similar_rank.active().name if similar_rank.active() else None},
         "elapsed_ms": round((time.perf_counter() - started) * 1000),
     }
 

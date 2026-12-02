@@ -62,6 +62,20 @@ def test_health(client):
     body = client.get(f"{B}/health").json()
     assert body["status"] == "ok" and body["db"] == "ok" and body["rules"] == "pcb-v6"
     assert body["cause_ranker"] == "off" or not body["cause_ranker"].startswith("unavailable")
+    assert set(body["tracing"]) == {"langsmith", "project"}
+
+
+def test_status_shows_whether_analyses_are_traced_without_the_key(monkeypatch):
+    from rma_agent.agents.graph import tracing_status
+    monkeypatch.delenv("LANGSMITH_API_KEY", raising=False)
+    assert tracing_status() == {"langsmith": False, "project": None}
+    monkeypatch.setenv("LANGSMITH_API_KEY", "lsv2-secret")
+    monkeypatch.setenv("LANGSMITH_PROJECT", "effect-rma")
+    monkeypatch.delenv("LANGSMITH_TRACING", raising=False)
+    assert tracing_status() == {"langsmith": True, "project": "effect-rma"}
+    monkeypatch.setenv("LANGSMITH_TRACING", "false")
+    assert tracing_status()["langsmith"] is False
+    assert "lsv2-secret" not in str(tracing_status())
 
 
 def test_spring_flow_classify_triage_analysis_refresh(client):

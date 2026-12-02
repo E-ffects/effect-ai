@@ -2628,7 +2628,8 @@
    "llm": "openai:gpt-5.4-mini",
    "prompt": "agents-0.6",
    "rules": "pcb-v6",
-   "cause_ranker": null
+   "cause_ranker": null,
+   "similar_model": "similar-lr-2026-12-01"
   },
   "elapsed_ms": 5974
  }
