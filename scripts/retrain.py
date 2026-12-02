@@ -1,6 +1,6 @@
 """Monthly retraining of the two learned models, replaced only when the new one is not worse.
 
-    python scripts/retrain.py [--until 2026-12-01] [--apply] [--out results/retrain_x.md]
+    python scripts/retrain.py [--until 2026-12-01] [--out-dir results/retrain_20261201] [--only cause|similar] [--apply]
 
 Models: cause ranker (rma_agent/ranker.py, reorders the top 3 cause candidates) and similar-case model
 (rma_agent/similar_rank.py, blended similarity). QA-approved cases reach the analysis at once (case library, RAG); only
@@ -9,11 +9,16 @@ these two models are fixed until retrained.
 Steps (--until U, check month M = the month before U):
 1. Candidate = the same training, on returns opened before M (so M is unseen by it).
 2. Check on M, through the serving code: current model vs candidate (cause@1/@3; similar Hit@1/@5).
+   The current model is the served one: RMA_CAUSE_RANKER / RMA_SIMILAR_MODEL (the configmap), else the defaults.
 3. Verdict REPLACE when the candidate loses at most TOLERANCE on every number, else KEEP. The current models were
    trained up to their own dates: if those are after M's start the current model has seen M, which only favours KEEP.
-4. Final model = the same training on everything before U, written to models/candidates/. With --apply and REPLACE,
-   it is also copied over the served file (models/cause_ranker_v6.json, models/similar_v6.json); deploy to use it.
-A person reads the report and applies; in operation steps 1-4 can run monthly (a CronJob) with --apply left to QA.
+4. Final model = the same training on everything before U, written to --out-dir as cause_ranker_<U>.json and
+   similar_<U>.json.
+Outputs (scripts/mlops_common.py): report.md, summary.json (verdict REPLACE if any model is REPLACE, else KEEP; per-model
+numbers in metrics), the two model files. Exit 0 for REPLACE and KEEP, 1 on an error.
+Promotion (docs/mlops.md): a person reads the report, adds the model file under models/ and points the configmap at it
+in a PR. --apply (local only, never in the cluster: the model is baked into the image) copies a REPLACE model over the
+served file.
 """
 import argparse
 import json
@@ -21,7 +26,6 @@ import math
 import os
 import shutil
 import sys
-import time
 from datetime import date
 from pathlib import Path
 
@@ -35,10 +39,18 @@ sys.path.insert(0, str(ROOT / "scripts"))
 os.environ.setdefault("RMA_LLM", "off")
 from rma_agent import ranker, similar_rank  # noqa: E402
 from rma_agent.db import connect  # noqa: E402
+from mlops_common import Batch  # noqa: E402
 
 TOLERANCE = 0.005  # 0.5%p: month-to-month noise on ~1,000 returns
-CANDIDATES = ROOT / "models" / "candidates"
-SERVED = {"cause": ROOT / "models" / "cause_ranker_v6.json", "similar": ROOT / similar_rank.DEFAULT}
+FILES = {"cause": "cause_ranker_{}.json", "similar": "similar_{}.json"}
+
+
+def served(key):
+    """Path of the model the service uses: the configmap setting, else the default file."""
+    setting = os.environ.get("RMA_CAUSE_RANKER" if key == "cause" else "RMA_SIMILAR_MODEL", "").strip()
+    default = "models/cause_ranker_v6.json" if key == "cause" else similar_rank.DEFAULT
+    path = Path(setting if setting and setting.lower() not in ("off", "0", "false", "none") else default)
+    return path if path.is_absolute() else ROOT / path
 
 
 def month_before(until):
@@ -83,23 +95,13 @@ def verdict(current, candidate):
     return "KEEP" if worse else "REPLACE"
 
 
-def main():
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--until", default=date.today().replace(day=1).isoformat(),
-                    help="train on returns opened before this date (default: 1st of this month)")
-    ap.add_argument("--db")
-    ap.add_argument("--apply", action="store_true", help="copy a REPLACE model over the served file")
-    ap.add_argument("--only", choices=["cause", "similar"])
-    ap.add_argument("--out")
-    a = ap.parse_args()
-    started = time.time()
+def run(a, b):
     until, check_from = a.until, month_before(a.until)
     conn = connect(a.db)
-    CANDIDATES.mkdir(parents=True, exist_ok=True)
     rows, notes = [], []
 
     if a.only in (None, "cause"):
-        current = json.loads(SERVED["cause"].read_text(encoding="utf-8"))
+        current = json.loads(served("cause").read_text(encoding="utf-8"))
         cand = ranker.train(conn, until=check_from)
         cur_r, cand_r = cause_check(conn, current, check_from, until), cause_check(conn, cand, check_from, until)
         v = verdict(cur_r, cand_r)
@@ -109,7 +111,7 @@ def main():
 
     if a.only in (None, "similar"):
         from exp_similar_weights import build
-        current = json.loads(SERVED["similar"].read_text(encoding="utf-8"))
+        current = json.loads(served("similar").read_text(encoding="utf-8"))
         qs = [q for q in build(a.db or None, start="2026-01-01") if q["opened"] < until]
         month = [q for q in qs if q["opened"] >= check_from]
         cand = similar_fit(qs, check_from)
@@ -124,24 +126,45 @@ def main():
              f"- 교체 기준: 후보가 모든 지표에서 지금 모델보다 {TOLERANCE:.1%}p 넘게 떨어지지 않으면 교체(REPLACE), 아니면 유지(KEEP)",
              "", "| 모델 | 지표 | 건수 | 지금 모델 | 후보 | 판정 | 최종 모델 |", "|---|---|---:|---|---|---|---|"]
     for name, metric, current, cur_r, cand_r, v, final, key in rows:
-        path = CANDIDATES / f"{key}_{until}.json"
-        path.write_text(json.dumps(final, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+        fname = FILES[key].format(until)
+        (b.dir / fname).write_text(json.dumps(final, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+        b.artifacts.append(fname)
+        k = "cause@" if key == "cause" else "hit@"
+        at = ("1", "3") if key == "cause" else ("1", "5")
+        b.metrics[key] = {"verdict": v, "n": cur_r["n"], "final_model": final["name"], "file": fname,
+                          "current": {"name": current["name"], k + at[0]: round(cur_r["@1"], 4), k + at[1]: round(cur_r["@k"], 4)},
+                          "candidate": {k + at[0]: round(cand_r["@1"], 4), k + at[1]: round(cand_r["@k"], 4)}}
+        if key == "cause":
+            b.metrics[key]["rule_only"] = {"cause@1": round(cur_r["rule@1"], 4)}
         applied = ""
         if a.apply and v == "REPLACE":
-            shutil.copy(path, SERVED[key])
-            applied = f" → {SERVED[key].relative_to(ROOT)}에 적용"
+            shutil.copy(b.dir / fname, served(key))
+            applied = f" → {served(key).relative_to(ROOT)}에 적용"
         lines.append(f"| {name} | {metric} | {cur_r['n']:,} | {current['name']}: {pct(cur_r['@1'])} / {pct(cur_r['@k'])} | "
-                     f"{pct(cand_r['@1'])} / {pct(cand_r['@k'])} | **{v}** | {final['name']} "
-                     f"({path.relative_to(ROOT)}){applied} |")
+                     f"{pct(cand_r['@1'])} / {pct(cand_r['@k'])} | **{v}** | {final['name']} (`{fname}`){applied} |")
         if current["name"][-10:] > check_from:
             notes.append(f"{name}: 지금 모델({current['name']})은 확인 구간까지 학습해 지금 모델에 유리한 비교")
     lines += ["", *[f"- {n}" for n in notes]]
-    lines += ["", "적용: 판정이 REPLACE이고 담당자가 승인하면 `--apply`로 다시 실행하거나 최종 모델 파일을 서비스 경로에 복사한 뒤 배포. "
-              "적용된 모델 이름은 `/health`의 `cause_ranker`, `similar_model`로 확인.", f"\n소요 {time.time() - started:.0f}초"]
-    text = "\n".join(lines) + "\n"
-    print(text)
-    if a.out:
-        Path(a.out).write_text(text, encoding="utf-8")
+    lines += ["", "적용: 판정이 REPLACE이고 담당자가 승인하면 최종 모델 파일을 `models/`에 추가하고 configmap의 "
+              "`RMA_CAUSE_RANKER`·`RMA_SIMILAR_MODEL`을 그 파일로 바꾸는 PR을 올린다 (`docs/mlops.md`). "
+              "적용된 모델 이름은 `/health`의 `cause_ranker`, `similar_model`로 확인."]
+    b.verdict = "REPLACE" if any(r[5] == "REPLACE" for r in rows) else "KEEP"
+    b.report = "\n".join(lines) + "\n"
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--until", default=date.today().replace(day=1).isoformat(),
+                    help="train on returns opened before this date (default: 1st of this month)")
+    ap.add_argument("--db", help="SQLite file (default: RMA_DATABASE_URL, else the local SQLite)")
+    ap.add_argument("--out-dir", help="output folder (default results/retrain_<today>/)")
+    ap.add_argument("--apply", action="store_true", help="local only: copy a REPLACE model over the served file")
+    ap.add_argument("--only", choices=["cause", "similar"])
+    a = ap.parse_args()
+    with Batch("retrain", a.out_dir, data_until=a.until) as b:
+        b.extra["tolerance"] = TOLERANCE
+        run(a, b)
+    sys.exit(b.exit_code)
 
 
 if __name__ == "__main__":

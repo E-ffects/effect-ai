@@ -439,6 +439,7 @@ def create_app(secret=..., runner=None):
             return JSONResponse(status_code=503, content={"status": "unavailable", "db": "down"})
 
     def status():
+        from rma_agent.agents import graph
         from rma_agent.agents.graph import RULES_VERSION
         from rma_agent.agents.llm import model_name
         from rma_agent.agents.runtime import get_runtime
@@ -454,7 +455,7 @@ def create_app(secret=..., runner=None):
         return {"status": "ok" if db == "ok" else "degraded", "db": db, "llm": llm, "rag": rag.status(),
                 "rag_store": rag.store_status(), "rag_store_fallbacks": rag.store_fallbacks(),
                 "refresh": runtime.watch_status(), "cause_ranker": ranker.status(), "similar_model": similar_rank.status(),
-                "masking": privacy.status(), "version": VERSION, "rules": RULES_VERSION}
+                "masking": privacy.status(), "tracing": graph.tracing_status(), "version": VERSION, "rules": RULES_VERSION}
 
     app.get(f"{BASE}/status")(status)
     app.get(f"{BASE}/health")(status)   # same body, kept for Spring and the probes until they move to /live, /ready

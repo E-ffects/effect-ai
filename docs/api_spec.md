@@ -431,7 +431,7 @@ AI 서버(FastAPI)는 아래 함수만 호출한다. 에이전트 내부(LangGra
   ],
   "warnings": [],
   "langsmith_run_id": "run-3f6e1c",
-  "model_versions": {"llm": "설정값", "prompt": "agents-0.4", "rules": "pcb-v6", "cause_ranker": null},
+  "model_versions": {"llm": "설정값", "prompt": "agents-0.6.1", "rules": "pcb-v6", "cause_ranker": "cause-lr-2026-12-01", "similar_model": "similar-lr-2026-12-01"},
   "elapsed_ms": 8040
 }
 ```
@@ -451,6 +451,7 @@ AI 서버(FastAPI)는 아래 함수만 호출한다. 에이전트 내부(LangGra
 - `trace[].failed` (추가): 그 단계가 실패해 기본값으로 계속했으면 오류 요약(`"RuntimeError: …"`). 그 단계의 `action`은 "실패: 기본값으로 계속 (…)".
 - `trace`: 항상 7단계다. 재검토 루프를 돌면 그 과정은 5번 단계(QA) 안에 들어간다: 5번 `action`은 "후보별 근거 검토 → 제조 추가 조사 → 원인 재정렬 (1순위 유지) → 재검토, …"처럼 한 줄로 요약하고, `trace[4].substeps`에 4개 기록(QA 추가 조사 요청 → 제조 추가 조사 → 원인분석 재검토 순위 → QA 재검토)이 `step`, `agent`, `action`, `tools`, `llm_used`, `elapsed_ms`로 들어간다. 루프가 돌지 않으면 3개 기록(QA 사건 여부 질의 → 제조 사건 판단 → QA 판정)이 들어가고 5번 `action`은 "후보별 근거 검토 → 제조 사건 판단 (새 사건) → 판정 …"이다. 5번의 `elapsed_ms`는 하위 기록의 합이다. `progress.steps_total`은 7.
 - `model_versions.cause_ranker`: 원인 후보 학습 재정렬(WBS 4.12) 모델 이름, 꺼져 있으면 `null`. 운영은 켜져 있고 `cause-lr-2026-12-01`(3~11월 학습, 2026-12-01 교체)이다. 손으로 정한 점수의 상위 3개 안에서만 순서를 바꾸고, 그 3개의 `score`는 모델 확률이 된다. 필드와 모양은 같다(결과 `results/20261120_cause_ranker_agent_v5.md`, 교체 근거 `results/20261201_retrain_v6.md`). 설정한 모델 파일을 읽지 못하면 분석을 멈추지 않고 규칙 순서로 계속하며 `cause_ranker`는 `null`, `warnings`에 `CAUSE_RANKER_UNAVAILABLE`이 들어간다.
+- `model_versions.similar_model` (2026-12-02 추가): 유사 사례 순위 모델 이름(`similar-lr-2026-12-01`), 꺼져 있거나 읽지 못하면 `null`(문장 유사도만). 운영 품질 지표를 모델 버전별로 나눌 때 `cause_ranker`와 함께 쓴다(`docs/mlops.md`).
 - `orchestration` (2026-12-02 추가): 이번 분석에서 에이전트가 실제로 어떻게 연동됐는지(협업 맵용). `{"route": "EXISTING_LOT", "label", "reason", "path": [{"step": 1, "agent": "ORCHESTRATOR"}, …, {"step": 5, "agent": "QA", "substeps": ["QA", "MANUFACTURING", "CAUSE_ANALYSIS", "QA"]}, …], "parallel": [["QA", "MANUFACTURING"]], "loop": {"ran": true, "reason": "1순위 … 근거 부족 …", "top_changed": false, "note": "1순위 유지"}, "skipped": [], "failed": [], "messages": 15, "requests": 4, "answered": 4}`. `loop.ran`은 재검토 루프(제조 추가 조사 → 원인 재정렬)를 돌았을 때만 `true`이고, 사건 여부만 물은 경우는 `substeps`가 있어도 `false`(`reason`은 `null`). `path[].failed`가 `true`면 그 단계가 실패해 기본값으로 계속했다. `skipped`는 경로 때문에 생략한 단계(재질의 경로: `["MANUFACTURING:개선안"]`).
 - `analysis_plan` (2026-12-02 추가): 오케스트레이터의 분석 경로. `{"route": "EXISTING_LOT", "label": "기존 판정 확인 경로", "reason": "같은 Lot에 QA 원인 판정 19건 (RMA-08668)", "lot_decisions": [{"rma_id", "cause_code"}]}`. `route`는 `REQUERY` / `EXISTING_LOT` / `STANDARD`.
 - `incident` (추가): 제조 에이전트의 판단. `{"status": "ONGOING", "basis": "…", "neighbor_returns": 2, "where": "OLE-02 ±2일", "containment": "같은 설비·자재를 공유한 Lot의 재고 출하 보류와 선별을 검토합니다"}`. `status`는 `ONGOING`(진행 중 사건) / `NEW`(새 사건) / `UNKNOWN`(Lot 없음). CS 화면에는 보이지 않는다.
@@ -799,7 +800,8 @@ Spring이 승인·확정 결과를 DB에 저장한 **뒤에** 호출한다. AI�
  "rag_store_fallbacks": {"count": 0, "last_at": null, "last_error": null},
  "refresh": {"interval_s": 300, "checked_at": "2026-12-02T10:05:00+09:00", "refreshed_at": "2026-12-02T10:00:00+09:00", "reason": "startup"},
  "cause_ranker": "cause-lr-2026-12-01", "similar_model": "similar-lr-2026-12-01",
- "masking": {"mode": "on", "ner": "loaded"}, "version": "0.1.0", "rules": "pcb-v6"}
+ "masking": {"mode": "on", "ner": "loaded"}, "tracing": {"langsmith": true, "project": "effect-rma"},
+ "version": "0.1.0", "rules": "pcb-v6"}
 ```
 | 필드 | 값 |
 |---|---|
@@ -811,6 +813,7 @@ Spring이 승인·확정 결과를 DB에 저장한 **뒤에** 호출한다. AI�
 | `cause_ranker` | 원인 재정렬 모델 이름 / `off` / `unavailable: 이유`(규칙 순서로 분석) |
 | `similar_model` | 유사 사례 모델 이름 / `off` / `unavailable: 이유`(문장 유사도만) |
 | `rag_store_fallbacks` | 검색 중 pgvector 조회가 실패해 글자 검색으로 답한 횟수(서버 시작 이후), 마지막 시각, 이유 `{"count", "last_at", "last_error"}`. 그 질문의 챗봇 응답에는 경고 `RAG_STORE_FALLBACK`이 붙는다(3-9) |
+| `tracing` (2026-12-02 추가) | LangSmith 기록 `{"langsmith": true / false, "project"}`. `false`면 분석의 `langsmith_run_id`가 `null`이라 QA 판정을 LangSmith 피드백으로 붙일 수 없다(`docs/mlops.md`). 키 값은 보이지 않는다 |
 | `masking` | 고객 원문 마스킹 `{"mode": "on" / "rules" / "off", "ner": "loaded" / …}`. 마스킹을 못 하면 원문을 외부로 보내지 않는다 |
 | `refresh` | 사례·기준표 갱신 상태 `{"interval_s": 300, "checked_at", "refreshed_at", "reason"}`. `reason`: `startup` / `POST /cases/refresh` / `periodic check: source changed` |
 

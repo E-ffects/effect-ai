@@ -1,0 +1,53 @@
+{
+ "window": {
+  "start": "2026-10-01",
+  "end": "2026-12-01"
+ },
+ "metrics": {
+  "cause@1": {
+   "value": 0.912,
+   "tolerance": 0.01,
+   "lower_is_better": false
+  },
+  "cause@3": {
+   "value": 0.987,
+   "tolerance": 0.005,
+   "lower_is_better": false
+  },
+  "recurrence_match": {
+   "value": 0.9482,
+   "tolerance": 0.02,
+   "lower_is_better": false
+  },
+  "classify_accuracy": {
+   "value": 0.9332,
+   "tolerance": 0.01,
+   "lower_is_better": false
+  },
+  "pii_min_recall": {
+   "value": 0.968,
+   "tolerance": 0.005,
+   "lower_is_better": false
+  },
+  "pii_protected_lost": {
+   "value": 0,
+   "tolerance": 0,
+   "lower_is_better": true
+  },
+  "pii_left_contacts": {
+   "value": 0,
+   "tolerance": 0,
+   "lower_is_better": true
+  }
+ },
+ "counts": {
+  "cause_n": 1466,
+  "recurrence_n": 618,
+  "classify_n": 2245,
+  "pii_mails": 128
+ },
+ "models": {
+  "cause_ranker": "cause-lr-2026-12-01"
+ },
+ "data": "pcb_rma_v6.sqlite"
+}

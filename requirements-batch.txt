@@ -1,0 +1,3 @@
+# Batch jobs only (Dockerfile target `batch`, docs/mlops.md): training in scripts/retrain.py. The server reads the
+# models as JSON and does not need these.
+scikit-learn>=1.4,<1.7

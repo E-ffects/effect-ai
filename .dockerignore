@@ -6,8 +6,7 @@ data
 datagen
 db
 docs
-eval
 results
 samples
-scripts
 tests
+# scripts/ and eval/ are copied only into the batch target (see Dockerfile)
