@@ -169,6 +169,21 @@ def test_slow_analysis_times_out(monkeypatch):
     assert client.get(f"{B}/analyses/{job['analysis_id']}").json()["status"] == "FAILED"  # late result dropped
 
 
+def test_analysis_worker_logs_under_the_request_that_started_it():
+    seen = threading.Event()
+    ids = []
+
+    def runner(rma_id, as_of=None, mode="B", top_k=3, on_progress=None):
+        ids.append(server.REQUEST_ID.get())
+        seen.set()
+        return {"status": "SUCCEEDED", "result": {"drafts": {}}}
+
+    client = TestClient(server.create_app(secret=None, runner=runner))
+    client.post(f"{B}/analyses", json={"rma_id": "RMA-08927"}, headers={"X-Request-ID": "spring-req-9"})
+    assert seen.wait(5)
+    assert ids == ["spring-req-9"]
+
+
 def test_server_refuses_to_start_without_a_secret(monkeypatch):
     monkeypatch.delenv("RMA_SERVICE_JWT_SECRET", raising=False)
     monkeypatch.delenv("RMA_AUTH", raising=False)

@@ -137,7 +137,8 @@ class Jobs:
             stamp = datetime.now(KST)
             job = {"analysis_id": f"ana-{stamp:%Y%m%d}-{rma_id.split('-')[-1]}-{uuid.uuid4().hex[:6]}",
                    "rma_id": rma_id, "as_of": as_of, "mode": mode, "status": "QUEUED", "created_at": _now(),
-                   "started": None, "completed_at": None, "progress": None, "output": None, "error": None}
+                   "started": None, "completed_at": None, "progress": None, "output": None, "error": None,
+                   "request_id": REQUEST_ID.get()}   # the worker thread logs under the request that started it
             self.jobs[job["analysis_id"]] = job
             self._trim()
             snapshot = dict(job)  # the worker may start before the response is written
@@ -150,6 +151,13 @@ class Jobs:
             del self.jobs[key]
 
     def _run(self, job, top_k, include_drafts):
+        token = REQUEST_ID.set(job.get("request_id", ""))
+        try:
+            self._run_job(job, top_k, include_drafts)
+        finally:
+            REQUEST_ID.reset(token)
+
+    def _run_job(self, job, top_k, include_drafts):
         job["status"], job["started"] = "RUNNING", time.monotonic()
 
         def progress(agent, done, total):
@@ -396,11 +404,11 @@ def create_app(secret=..., runner=None):
         return JSONResponse({"detail": "AI 서버 내부 오류", "code": "INTERNAL_ERROR"}, status_code=500)
 
     @app.post(f"{BASE}/classify", dependencies=auth)
-    def classify(req: ClassifyRequest, x_request_id: str | None = Header(default=None)):
+    def classify(req: ClassifyRequest):
         out = rma_agent.classify(req.raw_text, detection_stage=req.detection_stage,
                                  part_no=req.reported_part_no or req.part_no, customer_id=req.customer_id,
                                  as_of=req.as_of)
-        return {"request_id": x_request_id or f"req-{uuid.uuid4().hex[:4]}", **({"rma_id": req.rma_id} if req.rma_id else {}),
+        return {"request_id": REQUEST_ID.get(), **({"rma_id": req.rma_id} if req.rma_id else {}),
                 **out}
 
     @app.post(f"{BASE}/triage", dependencies=auth)
