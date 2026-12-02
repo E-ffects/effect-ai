@@ -3,6 +3,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      skip_gate:
+        description: "관문 준비 실패(종료 1: 스냅숏·마스킹 모델 못 받음)를 무시하고 배포. 기준 미달(종료 2)은 항상 막는다"
+        type: boolean
+        default: false
 
 permissions:
   id-token: write
@@ -18,11 +23,14 @@ env:
   CLUSTER: skala-us
   NAMESPACE: u1-2
   ECR_REPO: teams/u1-2/app
+  # 회귀 평가 관문용 고정 스냅숏 (docs/mlops.md T3). 파일 내용을 바꾸면 이름도 바꾼다(러너 캐시 키)
+  SNAPSHOT_S3: s3://skala-us-finalproj-u1-2/mlops/eval_snapshot/pcb_rma_v6.sqlite
+  SNAPSHOT_FILE: pcb_rma_v6.sqlite
 
 jobs:
   deploy:
     runs-on: [self-hosted, campus]
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
 
@@ -34,6 +42,71 @@ jobs:
       - uses: aws-actions/amazon-ecr-login@v2
         id: ecr
 
+      # 배치 이미지를 먼저 만들어 관문을 그 안에서 돌린다. pip 설치·마스킹 모델 받기는 Docker 레이어 캐시라
+      # requirements나 마스킹 모델 버전이 바뀔 때만 다시 실행된다.
+      - name: Build batch image
+        run: |
+          docker buildx build --platform linux/amd64 --target batch --build-arg GIT_SHA=${GITHUB_SHA} \
+            --load -t effect-ai-batch:${GITHUB_SHA} .
+
+      # 종료 0 통과 / 2 기준 미달(항상 중단) / 1 준비 실패(skip_gate면 경고만)
+      - name: Regression gate
+        shell: bash
+        env:
+          SKIP_GATE: ${{ inputs.skip_gate || false }}
+        run: |
+          CACHE_DIR="$HOME/.cache/effect-ai/eval_snapshot"
+          OUT="$PWD/gate_out"
+          rm -rf "$OUT" && mkdir -p "$CACHE_DIR" "$OUT" && chmod 777 "$OUT"   # 이미지는 사용자 10001로 돈다
+
+          rc=0
+          # 스냅숏은 러너 디스크에 캐시하고, 없을 때만 S3에서 받는다
+          if [ ! -s "$CACHE_DIR/$SNAPSHOT_FILE" ]; then
+            if aws s3 cp "$SNAPSHOT_S3" "$CACHE_DIR/$SNAPSHOT_FILE.part" --only-show-errors; then
+              mv "$CACHE_DIR/$SNAPSHOT_FILE.part" "$CACHE_DIR/$SNAPSHOT_FILE"
+            else
+              echo "::error::스냅숏을 받지 못함: $SNAPSHOT_S3"; rc=1
+            fi
+          fi
+          if [ "$rc" = 0 ]; then
+            docker run --rm -v "$CACHE_DIR:/snapshot:ro" -v "$OUT:/out" "effect-ai-batch:${GITHUB_SHA}" \
+              python scripts/eval_gate.py --db "/snapshot/$SNAPSHOT_FILE" --out-dir /out || rc=$?
+          fi
+          [ -f "$OUT/report.md" ] && cat "$OUT/report.md" >> "$GITHUB_STEP_SUMMARY"
+
+          case "$rc" in
+            0) echo "관문 통과" ;;
+            2) echo "::error::관문 기준 미달(종료 2). 배포를 중단한다. 아티팩트 gate-report 참고"; exit 2 ;;
+            *)
+              if [ "$SKIP_GATE" = "true" ]; then
+                echo "::warning::관문을 실행하지 못했지만(종료 $rc) skip_gate로 배포를 계속한다"
+              else
+                echo "::error::관문을 실행하지 못함(종료 $rc). 급하면 수동 실행에서 skip_gate를 켠다"; exit 1
+              fi ;;
+          esac
+
+      - name: Upload gate report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gate-report
+          path: gate_out
+          if-no-files-found: ignore
+
+      - name: Push batch image
+        shell: bash
+        run: |
+          set -o pipefail
+          BATCH=${{ steps.ecr.outputs.registry }}/${ECR_REPO}:ai-batch-${GITHUB_SHA}
+          if docker buildx imagetools inspect "$BATCH" >/dev/null 2>&1; then
+            echo "이미 있는 이미지라 푸시를 건너뜀: $BATCH"
+          else
+            docker tag "effect-ai-batch:${GITHUB_SHA}" "$BATCH"
+            if ! docker push "$BATCH" 2>&1 | tee push.log; then
+              grep -q "tag is immutable" push.log || exit 1
+            fi
+          fi
+
       - name: Build & push
         shell: bash
         run: |
@@ -41,7 +114,7 @@ jobs:
           IMAGE=${{ steps.ecr.outputs.registry }}/${ECR_REPO}:ai-${GITHUB_SHA}
           if docker buildx imagetools inspect "$IMAGE" >/dev/null 2>&1; then
             echo "이미 있는 이미지라 빌드를 건너뜀: $IMAGE"
-          elif ! docker buildx build --platform linux/amd64 --push -t "$IMAGE" . 2>&1 | tee build.log; then
+          elif ! docker buildx build --platform linux/amd64 --build-arg GIT_SHA=${GITHUB_SHA} --push -t "$IMAGE" . 2>&1 | tee build.log; then
             grep -q "tag is immutable" build.log || exit 1
             echo "이미 있는 이미지를 그대로 사용: $IMAGE"
           fi
@@ -53,11 +126,18 @@ jobs:
           token: ${{ secrets.DEPLOYMENT_REPO_TOKEN }}
           path: deployment
 
+      # 서버(ai)와 배치(ai-batch)는 같은 커밋으로 함께 바꾼다. 재학습이 비교하는 "지금 모델"이 서버와 같아야 한다
       - name: Update image tag
         working-directory: deployment/k8s
         run: |
           perl -0pi -e 's/(- name: ai\n\s+newName: \S+\n\s+newTag:).*/$1 ai-$ENV{GITHUB_SHA}/' kustomization.yaml
           grep -q "newTag: ai-${GITHUB_SHA}" kustomization.yaml
+          if grep -q -- "- name: ai-batch" kustomization.yaml; then
+            perl -0pi -e 's/(- name: ai-batch\n\s+newName: \S+\n\s+newTag:).*/$1 ai-batch-$ENV{GITHUB_SHA}/' kustomization.yaml
+            grep -q "newTag: ai-batch-${GITHUB_SHA}" kustomization.yaml
+          else
+            echo "::warning::kustomization.yaml에 ai-batch 이미지가 없어 배치 태그는 바꾸지 않음"
+          fi
           git diff --quiet && exit 0
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
