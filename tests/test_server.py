@@ -195,3 +195,21 @@ def test_chat_route_follows_the_spring_contract(client):
     assert bad.status_code == 400 and bad.json()["code"] == "INVALID_INPUT"
     no_ctx = client.post(f"{B}/chat", headers=bearer(), json={**body, "context": {"rma": {}, "analysis": None}})
     assert no_ctx.json()["status"] == "NEED_ANALYSIS"
+
+
+def test_probes_are_split_from_the_status(client, monkeypatch):
+    """Issue #21: liveness touches nothing, readiness checks the DB only, the detailed state is at /status (and /health)."""
+    from rma_agent.agents import runtime
+    assert client.get(f"{B}/live").json() == {"status": "ok"}
+    assert client.get(f"{B}/ready").json() == {"status": "ok", "db": "ok"}
+    status = client.get(f"{B}/status").json()
+    assert set(status) == set(client.get(f"{B}/health").json())
+    assert {"rag_store", "rag_store_fallbacks", "refresh", "masking"} <= set(status)
+
+    class Down:
+        def execute(self, *a):
+            raise RuntimeError("db down")
+    monkeypatch.setattr(runtime, "get_runtime", lambda: type("R", (), {"conn": Down()})())
+    assert client.get(f"{B}/live").status_code == 200          # a DB outage does not restart the pod
+    res = client.get(f"{B}/ready")
+    assert res.status_code == 503 and res.json()["db"] == "down"

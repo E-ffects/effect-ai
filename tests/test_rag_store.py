@@ -69,3 +69,35 @@ def test_pgvector_gives_the_memory_results():
     store.sync(DOCS[:3], emb.embed_docs)                             # documents removed from the DB leave the table
     assert store.count() == 3
     store.sync([], emb.embed_docs)
+
+
+class BrokenStore:
+    """A pgvector store whose queries fail (connection lost, timeout)."""
+    def nearest(self, *a, **k):
+        raise ConnectionError("server closed the connection unexpectedly")
+
+    cosine = nearest
+
+
+def test_search_fallback_is_reported_and_counted():
+    """Issue #21: a failed pgvector query answers by characters, says so in the request's warnings and in /status."""
+    before = rag.store_fallbacks()["count"]
+    idx = rag.RagIndex(DOCS, FakeEmbedder(), BrokenStore())
+    warnings = []
+    hits = idx.search("노즐 막힘 쇼트", k=3, warnings=warnings)
+    assert hits and warnings == ["RAG_STORE_FALLBACK"]
+    f = rag.store_fallbacks()
+    assert f["count"] == before + 1 and f["last_error"].startswith("ConnectionError") and f["last_at"].endswith("+09:00")
+
+
+def test_normal_search_has_no_warning():
+    warnings = []
+    rag.RagIndex(DOCS, FakeEmbedder()).search("노즐 막힘", k=3, warnings=warnings)
+    assert warnings == []
+
+
+def test_chat_retrieve_passes_the_warning(monkeypatch):
+    from rma_agent.agents import chat
+    monkeypatch.setattr(rag, "ready_index", lambda: rag.RagIndex(DOCS, FakeEmbedder(), BrokenStore()))
+    hits, warnings = chat.retrieve("CAUSE", "외층 에칭 잔동 노즐", None, "QUALITY")
+    assert warnings == ["RAG_STORE_FALLBACK"]
