@@ -676,7 +676,13 @@ AI 서버(FastAPI)는 아래 함수만 호출한다. 에이전트 내부(LangGra
 }
 ```
 
-- **재발 검토 요청 알림(Spring)과의 관계**: `same_lot_followup`은 참고 정보다. 화면에서 QA가 내린 재발 판정은 `app.rma_recurrence_decision`에 저장되고 AI가 읽는 `recurrence_review`에는 들어가지 않으므로, 운영에서는 이 값이 거의 `true`가 되지 않는다. 같은 Lot 반품마다 알림이 반복되지 않게 하려면 Spring이 `(checks.lot_id, checks.cause_code)` 기준으로 검토 요청을 한 번만 만든다.
+- **재발 검토 요청 알림(Spring)과의 관계**: `same_lot_followup`은 참고 정보다. 같은 Lot 반품마다 알림이 반복되지 않게 하려면 Spring이 `(checks.lot_id, checks.cause_code)` 기준으로 검토 요청을 한 번만 만든다.
+- **QA 재발 판정의 기록 (2026-12-02 합의)**: QA가 화면에서 재발 여부를 확정하면 Spring이 `app.rma_recurrence_decision`과 함께 `pcb.recurrence_review`에도 **새 행을 추가**한다(덮어쓰지 않음). 그래야 `same_lot_followup`, 대책별 재발 건수, 재발률·효과율 KPI가 QA 판정과 맞는다.
+  - 행 단위: 품목(`rma_item_id`) × 대책(`corrective_action_id`). 대책이 없으면(`recurrence_check.status`가 `NOT_APPLICABLE`) 기록하지 않는다.
+  - `verdict`: 재발·확산형 재발 → `RECURRENCE`(범위 밖 여부는 대책 범위와 Lot 이력으로 다시 계산), 조치 전 생산품 → `PRE_ACTION_PRODUCT`, 원인 재검토 → `PENDING_CAUSE_REVIEW`, 대책이 있는데 재발이 아니라고 판정(신규) → `NOT_RECURRENCE`.
+  - `lot_produced_after_action`·`symptom_match`는 저장된 분석의 `recurrence_check.checks`(`produced_after_action`, `symptom_confirmed`)에서, `cause_match`는 **QA가 채택한 원인 = 대책의 원인**인지로 채운다. QA가 AI 1순위와 다른 원인을 채택하면 AI가 고른 대책은 쓰지 않는다(채택 원인의 대책을 쓰거나 기록하지 않음).
+  - `reviewed_at`: 확정 시각, `+09:00` 형식(AI가 분석 시점과 문자열로 비교).
+  - AI는 분석할 때마다 DB를 직접 읽으며(갱신 불필요), (품목, 대책)마다 분석 시점까지의 **가장 최근 판정**만 본다. 그래서 재발에서 신규로 바꾸면 그 뒤 분석부터 후속 반품으로 세지 않는다.
 - 정확도 (v6, `results/20261130_recurrence_lot_v6_confirmed.md`): 재발 사건 5/5, Lot 72.2%, 반품 82.0%. Lot 단위 정밀도 47.8%라서 AI 제안은 확정이 아니라 **검토 요청**으로 쓴다.
 
 #### 기존 불량 추가 반품 (`result.existing_issue`)
