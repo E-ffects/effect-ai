@@ -110,7 +110,7 @@
       "requirement": "반송품 E-Test 재검 + 해당 패널 E-Test 이력(재검·판정 변경 로그). 고객 측 측정값은 시료 출처·측정 조건이 확인된 경우에만 근거로 사용한다."
      }
     ],
-    "review_note": "QA 판정은 근거 대기, 1순위 유력입니다. 다음 확인은 출처 확인된 반송품 시험부터 진행하시고, 그 다음 비교 시료(보관 시료·골든 샘플) 시험으로 확인해 주십시오. 1순위 디스미어 부족은 같은 원인 확정 사례와 생산 기록 근거는 갖췄지만, 반송품 시험 결과와 비교 시료 시험이 없어 확정 전 추가 확인이 필요합니다. 2·3순위는 각각 생산 기록 근거가 부족해 1순위와 비교해 우선순위가 낮으며, 사람 승인 사유는 없어 QA 확인 후 확정하시면 됩니다.",
+    "review_note": "QA 판정은 근거 대기, 1순위 유력입니다. 먼저 출처 확인된 반송품 시험 결과를 확인하고, 이어서 보관 시료·골든 샘플 비교 시험을 확인해야 합니다. 1순위인 디스미어 부족은 같은 원인 확정 사례와 생산 기록 근거는 갖췄지만, 반송품 시험과 비교 시료 결과가 아직 없어 확정 전 추가 확인이 필요합니다. 2·3순위는 같은 원인 확정 사례만 있어 현재로는 1순위와 비교해 근거가 부족하므로, QA 확인 후 확정하겠습니다.",
     "verdict": {
      "status": "AWAIT_EVIDENCE",
      "label": "근거 대기, 1순위 유력",
@@ -135,7 +135,7 @@
      "process_name": "디스미어·무전해 동도금",
      "equipment_id": "DSM-01",
      "score": 0.61,
-     "explanation": "같은 제품의 최근 반품 RMA-07436에서 디스미어 부족이 확정되어, 이 후보가 1순위로 올라와 있습니다. 과거 오픈(단선) 반품 552건 중 227건이 디스미어 부족이어서 비중도 가장 큽니다. 이 Lot에서는 디스미어·무전해 동도금 공정의 DSM-01 디스미어 제거량이 -3.2σ로 낮고, DSM-01 약품조에서 과망간산 처리 면적 1,950㎡가 확인되어 공정 신호가 맞습니다. 다만 DSM-02 교체 기준이 DSM-01에 미적용이라는 기록이 있어, 설비 조건 해석에는 한계가 있습니다.",
+     "explanation": "같은 제품의 최근 반품에서 디스미어 부족이 확정된 사례가 있어 우선순위가 가장 높습니다. 과거 오픈(단선) 반품 552건 중 227건이 디스미어 부족으로 가장 많은 편이며, 이 Lot과 연관된 디스미어·무전해 동도금 공정의 DSM-01은 디스미어 제거량 -3.2σ로 신호가 좋지 않습니다. 다만 이 Lot의 상세 불량 발생 기록은 없고, DSM-01 과망간산 처리 면적 1,950㎡이며 DSM-02 교체 기준이 DSM-01에 미적용이라는 점만 확인됩니다.",
      "evidence": [
       {
        "type": "SIMILAR_CASE",
@@ -179,7 +179,7 @@
      "process_name": "외층 노광·현상",
      "equipment_id": "OLI-02",
      "score": 0.13,
-     "explanation": "같은 제품의 최근 반품 RMA-07046에서 취급 스크래치가 추정되어 반복 사례는 있습니다. 과거 오픈(단선) 반품 552건 중 211건이 취급 스크래치여서 원인 후보로는 유효합니다. 다만 이 Lot의 공정 기록에서 취급 스크래치나 외층 노광·현상 관련 이상 신호는 확인된 기록이 없습니다.",
+     "explanation": "같은 제품의 최근 반품에서 취급 스크래치가 추정된 사례가 있어 후보로 올랐습니다. 과거 오픈(단선) 반품 552건 중 211건이 취급 스크래치로 적지 않지만, 1순위인 디스미어 부족보다 같은 제품 최근 확정 사례와 공정 신호가 약합니다. 이 Lot의 외층 노광·현상 공정과 OLI-02 관련 이상 기록은 확인된 내용이 없습니다.",
      "evidence": [
       {
        "type": "SIMILAR_CASE",
@@ -209,7 +209,7 @@
      "process_name": "전기검사(E-Test)",
      "equipment_id": null,
      "score": 0.13,
-     "explanation": "같은 제품의 최근 반품 RMA-03818에서 E-Test 재검 판정 오처리가 추정되어, 전기검사 계열 원인도 후보에 포함됩니다. 과거 오픈(단선) 반품 552건 중 96건이 E-Test 재검 판정 오처리였습니다. 다만 이 Lot의 전기검사 기록이나 설비 이벤트는 확인된 기록이 없어서, 현재 근거는 과거 사례 중심입니다.",
+     "explanation": "같은 제품의 최근 반품에서 E-Test 재검 판정 오처리가 추정된 사례가 있어 후보에 포함되었습니다. 과거 오픈(단선) 반품 552건 중 96건으로 빈도는 있으나, 다른 후보들보다 과거 사례 수가 적고 이 Lot의 전기검사 이상 신호도 확인되지 않습니다. 장비는 특정 불가로 남아 있어 이번 Lot에서 직접 연결할 근거는 약합니다.",
      "evidence": [
       {
        "type": "SIMILAR_CASE",
@@ -1709,6 +1709,7 @@
     "route": "STANDARD",
     "label": "표준 분석 경로",
     "reason": "새 증상 정보와 Lot으로 전체 분석",
+    "skip": [],
     "lot_decisions": []
    },
    "incident": {
@@ -1742,13 +1743,71 @@
      }
     ]
    },
+   "orchestration": {
+    "route": "STANDARD",
+    "label": "표준 분석 경로",
+    "reason": "새 증상 정보와 Lot으로 전체 분석",
+    "path": [
+     {
+      "step": 1,
+      "agent": "ORCHESTRATOR"
+     },
+     {
+      "step": 2,
+      "agent": "QA"
+     },
+     {
+      "step": 3,
+      "agent": "MANUFACTURING"
+     },
+     {
+      "step": 4,
+      "agent": "CAUSE_ANALYSIS"
+     },
+     {
+      "step": 5,
+      "agent": "QA",
+      "substeps": [
+       "QA",
+       "MANUFACTURING",
+       "CAUSE_ANALYSIS",
+       "QA"
+      ]
+     },
+     {
+      "step": 6,
+      "agent": "MANUFACTURING"
+     },
+     {
+      "step": 7,
+      "agent": "CS"
+     }
+    ],
+    "parallel": [
+     [
+      "QA",
+      "MANUFACTURING"
+     ]
+    ],
+    "loop": {
+     "ran": true,
+     "reason": "1순위 디스미어 부족 근거 부족(출처 확인된 반송품 시험, 비교 시료(보관 시료·골든 샘플) 시험): 후보별 공유 설비·자재 인접 Lot의 같은 증상 반품과 진행 중 사건 여부 조사",
+     "top_changed": false,
+     "note": "1순위 유지"
+    },
+    "skipped": [],
+    "failed": [],
+    "messages": 13,
+    "requests": 3,
+    "answered": 3
+   },
    "drafts": {
-    "customer_reply": "S07 품질 담당자님, PCB-SSD8H-E3 Lot LT-01550의 오픈(단선) 불량 통보를 확인했습니다. 현재 원인을 좁히는 중이며 추가 분석을 진행하고 있습니다. 회송해 주시는 시료로 분석하겠습니다. 동일 Lot 재고는 출하 보류 후 선별 여부를 검토하겠습니다. 분석 결과는 확인되는 대로 회신드리겠습니다.",
+    "customer_reply": "S07 품질 담당자님, PCB-SSD8H-E3 Lot LT-01550의 오픈(단선) 불량 접수 확인했습니다. 현재 원인을 좁히는 중이며, 회송해 주시는 시료로 분석을 진행하겠습니다. 동일 Lot 재고는 출하 보류 후 선별 여부를 검토하겠습니다. 분석 결과는 확인되는 대로 다시 회신드리겠습니다.",
     "improvement": {
      "process": [
       {
        "cause_code": "DESMEAR_INSUFFICIENT",
-       "action": "DSM-01에서는 디스미어 용액의 처리 면적 기준 교체를 적용하도록 수명 관리를 강화하시고, Lot별로 디스미어율을 측정해 관리해 주십시오. 또한 DSM-01의 디스미어 제거량 저하 경향을 반영해 Lot별 확인을 공정 관리에 포함해 주십시오.",
+       "action": "DSM-01에서는 디스미어 용액 수명을 처리 면적 기준으로 관리하고, Lot별로 디스미어율을 측정하시기 바랍니다. DSM-01 약품조에서 과망간산 처리 면적이 1,950㎡로 확인되어 있으므로, 해당 기준이 DSM-01에 적용되도록 관리 체계를 맞추는 방향이 적절합니다.",
        "standard_action": "디스미어 용액 수명 관리(처리 면적 기준 교체) 및 디스미어율 Lot별 측정",
        "owner_dept": "공정기술팀"
       }
@@ -1756,7 +1815,7 @@
      "inspection": [
       {
        "escape_code": "ESC_FQC_SAMPLING",
-       "action": "FQC-01에서는 해당 특성의 샘플 시험을 Lot별로 실시하는 기준으로 환원해 주십시오. 샘플링 빈도와 수량 부족이 유출 원인 후보이므로, Lot 단위 확인이 유지되도록 검사 운영을 맞춰 주십시오.",
+       "action": "FQC-01에서는 해당 특성의 샘플 시험을 Lot별로 실시하시기 바랍니다. 샘플링 빈도와 수량 부족이 유출 원인 후보이므로, Lot 단위 검사로 환원하여 검사 누락이 없도록 관리하시는 것이 적절합니다.",
        "standard_action": "해당 특성 샘플 시험 Lot별 실시로 환원"
       }
      ]
@@ -1784,7 +1843,7 @@
    {
     "step": 1,
     "agent": "ORCHESTRATOR",
-    "action": "as_of 고정, CS 분류 결과(ELEC01) 수신 → 표준 분석 경로 (새 증상 정보와 Lot으로 전체 분석)",
+    "action": "as_of 고정, CS 분류 결과(오픈(단선)) 수신 → 표준 분석 경로 (새 증상 정보와 Lot으로 전체 분석)",
     "tools": [
      "claim",
      "intake",
@@ -1794,16 +1853,24 @@
     "elapsed_ms": 6,
     "messages": [
      {
+      "id": 1,
       "from": "ORCHESTRATOR",
       "to": "QA",
       "type": "REQUEST",
-      "content": "분석 수준(심각도·특별특성) 판정 요청"
+      "content": "분석 수준(심각도·특별특성) 판정 요청",
+      "data": {
+       "rma_id": "RMA-08218"
+      }
      },
      {
+      "id": 2,
       "from": "ORCHESTRATOR",
       "to": "MANUFACTURING",
       "type": "REQUEST",
-      "content": "Lot LT-01550 공정·검사·자재 추적 요청"
+      "content": "Lot LT-01550 공정·검사·자재 추적 요청",
+      "data": {
+       "lot_id": "LT-01550"
+      }
      }
     ]
    },
@@ -1818,17 +1885,23 @@
     "elapsed_ms": 1,
     "messages": [
      {
+      "id": 3,
       "from": "QA",
       "to": "ORCHESTRATOR",
       "type": "REPORT",
-      "content": "분석 수준 L2"
+      "content": "분석 수준 L2",
+      "data": {
+       "analysis_level": "L2",
+       "needs_approval": false
+      },
+      "reply_to": 1
      }
     ]
    },
    {
     "step": 3,
     "agent": "MANUFACTURING",
-    "action": "Lot LT-01550 추적: 공정 33단계 (이상 신호 DESMEAR, PLATE, SM, SF, SF), 검사 5대, 자재 6건",
+    "action": "Lot LT-01550 추적: 공정 33단계 (이상 신호 디스미어·무전해 동도금, 전해 동도금, PSR(솔더레지스트) 인쇄·경화, 표면처리), 검사 5대, 자재 6건",
     "tools": [
      "lot_process_history",
      "process_signals",
@@ -1840,17 +1913,28 @@
     "elapsed_ms": 8,
     "messages": [
      {
+      "id": 4,
       "from": "MANUFACTURING",
       "to": "CAUSE_ANALYSIS",
       "type": "REPORT",
-      "content": "이상 신호 공정: 디스미어·무전해 동도금, 전해 동도금, PSR(솔더레지스트) 인쇄·경화, 표면처리"
+      "content": "이상 신호 공정: 디스미어·무전해 동도금, 전해 동도금, PSR(솔더레지스트) 인쇄·경화, 표면처리",
+      "data": {
+       "lot_id": "LT-01550",
+       "flagged_processes": [
+        "DESMEAR",
+        "PLATE",
+        "SM",
+        "SF"
+       ]
+      },
+      "reply_to": 2
      }
     ]
    },
    {
     "step": 4,
     "agent": "CAUSE_ANALYSIS",
-    "action": "이전 사례 552건으로 원인 후보 순위: DESMEAR_INSUFFICIENT, HANDLING_SCRATCH, ET_RETEST_MISJUDGE, 1·2순위 차 0.67",
+    "action": "이전 사례 552건으로 원인 후보 순위: 디스미어 부족, 취급 스크래치, E-Test 재검 판정 오처리, 1·2순위 차 0.67",
     "tools": [
      "past_cases",
      "similar_cases",
@@ -1858,57 +1942,133 @@
      "applied_causes"
     ],
     "llm_used": true,
-    "elapsed_ms": 2089,
+    "elapsed_ms": 2634,
     "messages": [
      {
+      "id": 5,
       "from": "CAUSE_ANALYSIS",
       "to": "QA",
       "type": "REPORT",
-      "content": "1순위 디스미어 부족: 디스미어 부족에만 설비 이벤트, 공정 신호 근거가 있습니다."
+      "content": "1순위 디스미어 부족: 디스미어 부족에만 설비 이벤트, 공정 신호 근거가 있습니다.",
+      "data": {
+       "order": [
+        "DESMEAR_INSUFFICIENT",
+        "HANDLING_SCRATCH",
+        "ET_RETEST_MISJUDGE"
+       ],
+       "close_call": false
+      },
+      "reply_to": 4
      }
     ]
    },
    {
     "step": 5,
     "agent": "QA",
-    "action": "후보별 근거 검토 → 제조 추가 조사 → 원인 재정렬 (1순위 유지) → 재검토, 판정: 근거 대기, 1순위 유력, QA 확인 대상, 재발 판정 RECURRENCE",
+    "action": "후보별 근거 검토 → 제조 추가 조사 → 원인 재정렬 (1순위 유지) → 재검토, 판정: 근거 대기, 1순위 유력, QA 확인 대상, 재발 판정 재발",
     "tools": [
      "causal_requirements",
      "item_lab_tests",
      "recurrence_check"
     ],
     "llm_used": true,
-    "elapsed_ms": 1202,
+    "elapsed_ms": 1282,
     "messages": [
      {
+      "id": 6,
       "from": "QA",
       "to": "MANUFACTURING",
       "type": "REQUEST",
-      "content": "1순위 디스미어 부족 근거 부족(출처 확인된 반송품 시험, 비교 시료(보관 시료·골든 샘플) 시험): 후보별 공유 설비·자재 인접 Lot의 같은 증상 반품과 진행 중 사건 여부 조사"
+      "content": "1순위 디스미어 부족 근거 부족(출처 확인된 반송품 시험, 비교 시료(보관 시료·골든 샘플) 시험): 후보별 공유 설비·자재 인접 Lot의 같은 증상 반품과 진행 중 사건 여부 조사",
+      "data": {
+       "investigation": "neighbor_returns",
+       "causes": [
+        "DESMEAR_INSUFFICIENT",
+        "HANDLING_SCRATCH",
+        "ET_RETEST_MISJUDGE"
+       ],
+       "missing": [
+        "출처 확인된 반송품 시험 (결과 대기)",
+        "비교 시료(보관 시료·골든 샘플) 시험"
+       ]
+      }
      },
      {
+      "id": 7,
       "from": "MANUFACTURING",
       "to": "CAUSE_ANALYSIS",
       "type": "REPORT",
-      "content": "진행 중 사건 아님: 디스미어 부족 기준 DSM-01 ±2일 인접 Lot의 같은 증상 반품이 없어 진행 중인 사건으로 보지 않습니다"
+      "content": "새 사건: 디스미어 부족 기준 DSM-01 ±2일 인접 Lot의 같은 증상 반품이 없어 진행 중인 사건으로 보지 않습니다",
+      "data": {
+       "neighbors": {
+        "DESMEAR_INSUFFICIENT": {
+         "count": 0,
+         "rma_ids": [],
+         "where": "DSM-01 ±2일"
+        },
+        "HANDLING_SCRATCH": {
+         "count": 0,
+         "rma_ids": [],
+         "where": "OLI-02 ±2일"
+        },
+        "ET_RETEST_MISJUDGE": {
+         "count": 0,
+         "rma_ids": [],
+         "where": null
+        }
+       },
+       "incident": "NEW"
+      },
+      "reply_to": 6
      },
      {
+      "id": 8,
       "from": "CAUSE_ANALYSIS",
       "to": "QA",
       "type": "REPORT",
-      "content": "재정렬: 1순위 유지, 디스미어 부족에만 설비 이벤트, 공정 신호 근거가 있습니다."
+      "content": "재정렬: 1순위 유지, 디스미어 부족에만 설비 이벤트, 공정 신호 근거가 있습니다.",
+      "data": {
+       "order": [
+        "DESMEAR_INSUFFICIENT",
+        "HANDLING_SCRATCH",
+        "ET_RETEST_MISJUDGE"
+       ],
+       "top_changed": false
+      },
+      "reply_to": 7
      },
      {
+      "id": 9,
       "from": "QA",
       "to": "CS",
       "type": "DECISION",
-      "content": "근거 대기, 1순위 유력: 1순위가 유력하지만 확정에 필요한 근거가 남았습니다"
+      "content": "근거 대기, 1순위 유력: 1순위가 유력하지만 확정에 필요한 근거가 남았습니다",
+      "data": {
+       "verdict": {
+        "status": "AWAIT_EVIDENCE",
+        "label": "근거 대기, 1순위 유력",
+        "reason": "1순위가 유력하지만 확정에 필요한 근거가 남았습니다",
+        "next_checks": [
+         "출처 확인된 반송품 시험",
+         "비교 시료(보관 시료·골든 샘플) 시험"
+        ]
+       }
+      },
+      "reply_to": 8
      },
      {
+      "id": 10,
       "from": "QA",
       "to": "MANUFACTURING",
       "type": "DECISION",
-      "content": "다음 확인: 출처 확인된 반송품 시험, 비교 시료(보관 시료·골든 샘플) 시험"
+      "content": "다음 확인: 출처 확인된 반송품 시험, 비교 시료(보관 시료·골든 샘플) 시험",
+      "data": {
+       "next_checks": [
+        "출처 확인된 반송품 시험",
+        "비교 시료(보관 시료·골든 샘플) 시험"
+       ],
+       "incident": "NEW"
+      }
      }
     ],
     "substeps": [
@@ -1921,40 +2081,75 @@
        "item_lab_tests"
       ],
       "llm_used": false,
-      "elapsed_ms": 4,
+      "elapsed_ms": 5,
       "messages": [
        {
+        "id": 6,
         "from": "QA",
         "to": "MANUFACTURING",
         "type": "REQUEST",
-        "content": "1순위 디스미어 부족 근거 부족(출처 확인된 반송품 시험, 비교 시료(보관 시료·골든 샘플) 시험): 후보별 공유 설비·자재 인접 Lot의 같은 증상 반품과 진행 중 사건 여부 조사"
+        "content": "1순위 디스미어 부족 근거 부족(출처 확인된 반송품 시험, 비교 시료(보관 시료·골든 샘플) 시험): 후보별 공유 설비·자재 인접 Lot의 같은 증상 반품과 진행 중 사건 여부 조사",
+        "data": {
+         "investigation": "neighbor_returns",
+         "causes": [
+          "DESMEAR_INSUFFICIENT",
+          "HANDLING_SCRATCH",
+          "ET_RETEST_MISJUDGE"
+         ],
+         "missing": [
+          "출처 확인된 반송품 시험 (결과 대기)",
+          "비교 시료(보관 시료·골든 샘플) 시험"
+         ]
+        }
        }
       ]
      },
      {
       "step": 2,
       "agent": "MANUFACTURING",
-      "action": "QA 요청 추가 조사: 후보별 공유 설비·자재 인접 Lot의 같은 증상 반품 (디스미어 부족 0건, 취급 스크래치 0건, E-Test 재검 판정 오처리 0건) → 진행 중 사건 아님",
+      "action": "QA 요청 추가 조사: 후보별 공유 설비·자재 인접 Lot의 같은 증상 반품 (디스미어 부족 0건, 취급 스크래치 0건, E-Test 재검 판정 오처리 0건) → 새 사건",
       "tools": [
        "equipment_runs",
        "material_lot_users",
        "lot_returns"
       ],
       "llm_used": false,
-      "elapsed_ms": 11,
+      "elapsed_ms": 12,
       "messages": [
        {
+        "id": 7,
         "from": "MANUFACTURING",
         "to": "CAUSE_ANALYSIS",
         "type": "REPORT",
-        "content": "진행 중 사건 아님: 디스미어 부족 기준 DSM-01 ±2일 인접 Lot의 같은 증상 반품이 없어 진행 중인 사건으로 보지 않습니다"
+        "content": "새 사건: 디스미어 부족 기준 DSM-01 ±2일 인접 Lot의 같은 증상 반품이 없어 진행 중인 사건으로 보지 않습니다",
+        "data": {
+         "neighbors": {
+          "DESMEAR_INSUFFICIENT": {
+           "count": 0,
+           "rma_ids": [],
+           "where": "DSM-01 ±2일"
+          },
+          "HANDLING_SCRATCH": {
+           "count": 0,
+           "rma_ids": [],
+           "where": "OLI-02 ±2일"
+          },
+          "ET_RETEST_MISJUDGE": {
+           "count": 0,
+           "rma_ids": [],
+           "where": null
+          }
+         },
+         "incident": "NEW"
+        },
+        "reply_to": 6
        }
       ]
      },
      {
       "step": 3,
       "agent": "CAUSE_ANALYSIS",
-      "action": "재검토 순위: DESMEAR_INSUFFICIENT, HANDLING_SCRATCH, ET_RETEST_MISJUDGE (1순위 유지)",
+      "action": "재검토 순위: 디스미어 부족, 취급 스크래치, E-Test 재검 판정 오처리 (1순위 유지)",
       "tools": [
        "neighbor_returns",
        "causal_requirements"
@@ -1963,36 +2158,67 @@
       "elapsed_ms": 0,
       "messages": [
        {
+        "id": 8,
         "from": "CAUSE_ANALYSIS",
         "to": "QA",
         "type": "REPORT",
-        "content": "재정렬: 1순위 유지, 디스미어 부족에만 설비 이벤트, 공정 신호 근거가 있습니다."
+        "content": "재정렬: 1순위 유지, 디스미어 부족에만 설비 이벤트, 공정 신호 근거가 있습니다.",
+        "data": {
+         "order": [
+          "DESMEAR_INSUFFICIENT",
+          "HANDLING_SCRATCH",
+          "ET_RETEST_MISJUDGE"
+         ],
+         "top_changed": false
+        },
+        "reply_to": 7
        }
       ]
      },
      {
       "step": 4,
       "agent": "QA",
-      "action": "재검토 결과 후보별 근거 검토, 판정: 근거 대기, 1순위 유력, QA 확인 대상, 재발 판정 RECURRENCE",
+      "action": "재검토 결과 후보별 근거 검토, 판정: 근거 대기, 1순위 유력, QA 확인 대상, 재발 판정 재발",
       "tools": [
        "causal_requirements",
        "item_lab_tests",
        "recurrence_check"
       ],
       "llm_used": true,
-      "elapsed_ms": 1187,
+      "elapsed_ms": 1265,
       "messages": [
        {
+        "id": 9,
         "from": "QA",
         "to": "CS",
         "type": "DECISION",
-        "content": "근거 대기, 1순위 유력: 1순위가 유력하지만 확정에 필요한 근거가 남았습니다"
+        "content": "근거 대기, 1순위 유력: 1순위가 유력하지만 확정에 필요한 근거가 남았습니다",
+        "data": {
+         "verdict": {
+          "status": "AWAIT_EVIDENCE",
+          "label": "근거 대기, 1순위 유력",
+          "reason": "1순위가 유력하지만 확정에 필요한 근거가 남았습니다",
+          "next_checks": [
+           "출처 확인된 반송품 시험",
+           "비교 시료(보관 시료·골든 샘플) 시험"
+          ]
+         }
+        },
+        "reply_to": 8
        },
        {
+        "id": 10,
         "from": "QA",
         "to": "MANUFACTURING",
         "type": "DECISION",
-        "content": "다음 확인: 출처 확인된 반송품 시험, 비교 시료(보관 시료·골든 샘플) 시험"
+        "content": "다음 확인: 출처 확인된 반송품 시험, 비교 시료(보관 시료·골든 샘플) 시험",
+        "data": {
+         "next_checks": [
+          "출처 확인된 반송품 시험",
+          "비교 시료(보관 시료·골든 샘플) 시험"
+         ],
+         "incident": "NEW"
+        }
        }
       ]
      }
@@ -2001,7 +2227,7 @@
    {
     "step": 6,
     "agent": "MANUFACTURING",
-    "action": "공정·검사 개선안 초안 (DESMEAR_INSUFFICIENT, ESC_FQC_SAMPLING), 공통점 있는 다른 Lot 69개, 격리: 이 Lot(LT-01550) 재고만 선별하고, 같은 증상 반품이 더 들어오는지 지켜봅니다",
+    "action": "공정·검사 개선안 초안 (디스미어 부족, 샘플링 빈도·수량 부족), 공통점 있는 다른 Lot 69개, 격리: 이 Lot(LT-01550) 재고만 선별하고, 같은 증상 반품이 더 들어오는지 지켜봅니다",
     "tools": [
      "escape_assessment",
      "detection_rate",
@@ -2009,13 +2235,18 @@
      "candidate_lots"
     ],
     "llm_used": true,
-    "elapsed_ms": 1582,
+    "elapsed_ms": 1370,
     "messages": [
      {
+      "id": 11,
       "from": "MANUFACTURING",
       "to": "CS",
       "type": "REPORT",
-      "content": "격리 조치: 이 Lot(LT-01550) 재고만 선별하고, 같은 증상 반품이 더 들어오는지 지켜봅니다"
+      "content": "격리 조치: 이 Lot(LT-01550) 재고만 선별하고, 같은 증상 반품이 더 들어오는지 지켜봅니다",
+      "data": {
+       "containment": "이 Lot(LT-01550) 재고만 선별하고, 같은 증상 반품이 더 들어오는지 지켜봅니다"
+      },
+      "reply_to": 10
      }
     ]
    },
@@ -2029,19 +2260,28 @@
      "recent_same_symptom"
     ],
     "llm_used": true,
-    "elapsed_ms": 1095,
+    "elapsed_ms": 1236,
     "messages": [
      {
+      "id": 12,
       "from": "CS",
       "to": "ORCHESTRATOR",
       "type": "REPORT",
-      "content": "회신 방향: 조사 중 안내 (QA 판정 근거 대기, 1순위 유력)"
+      "content": "회신 방향: 조사 중 안내 (QA 판정 근거 대기, 1순위 유력)",
+      "data": {
+       "reply_mode": "INVESTIGATING"
+      },
+      "reply_to": 9
      },
      {
+      "id": 13,
       "from": "CS",
       "to": "QA",
       "type": "REPORT",
-      "content": "이 고객 최근 90일 같은 증상 반품 14건: 우선 대응 검토"
+      "content": "이 고객 최근 90일 같은 증상 반품 14건: 우선 대응 검토",
+      "data": {
+       "customer_recent_same_symptom": 14
+      }
      }
     ]
    }
@@ -2050,10 +2290,10 @@
   "langsmith_run_id": null,
   "model_versions": {
    "llm": "openai:gpt-5.4-mini",
-   "prompt": "agents-0.5",
+   "prompt": "agents-0.6",
    "rules": "pcb-v6",
    "cause_ranker": null
   },
-  "elapsed_ms": 5986
+  "elapsed_ms": 6540
  }
 }

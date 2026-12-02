@@ -30,7 +30,7 @@ def test_response_fields(example):
     result = out["result"]
     assert set(result) == {"classification", "qa_review", "trace_summary", "cause_candidates",
                            "escape_candidates", "candidate_lots", "recurrence_check", "existing_issue", "similar_cases", "drafts",
-                           "analysis_plan", "incident", "cause_comparison"}
+                           "analysis_plan", "incident", "cause_comparison", "orchestration"}
     for c in result["cause_candidates"]:
         assert {"rank", "status", "source", "cause_code", "process_id", "equipment_id", "score", "explanation",
                 "evidence"} <= set(c)

@@ -31,6 +31,7 @@
 
 - 에이전트는 **5개**다: CS, 오케스트레이터, QA, 제조, 원인분석.
 - **에이전트마다 고유 판단이 있다** (2026-12-02, `agents-0.5`, `results/20261202_agent_roles_v6.md`). 판단은 규칙이고 LLM은 문장만 쓴다. 판단과 근거는 다른 에이전트에게 메시지로 보내고 실행 기록에 남긴다(`trace[].messages`).
+- **하네스 구조** (2026-12-02, `agents-0.6`): 메시지는 기록이 아니라 **실제 요청·응답**이다. 받는 에이전트가 자기 요청함을 읽고 그 내용대로 일한다(제조는 QA가 보낸 원인 목록으로 조사, 원인분석은 제조가 보낸 인접 반품 수로 재정렬, CS는 QA가 보낸 판정으로 회신 방향 결정). 오케스트레이터의 경로가 흐름을 바꾼다(재질의 경로는 재검토 루프와 개선안 단계를 생략). 제조 추적·추가 조사·개선안, 원인 재정렬, QA 분석 수준, CS 회신 단계는 실패해도 기본값으로 계속하고(`PARTIAL`, `AGENT_FAILED`), 오케스트레이터·원인분석·QA 검토가 실패하면 분석이 실패한다. 실제 실행 흐름은 `result.orchestration`. 0.5와 판단 결과는 같다(2026-04~12 6,330건에서 원인 1순위·QA 판정·경로·회신 방향 모두 동일).
 
 | 에이전트 | 고유 판단 | 응답 필드 |
 |---|---|---|
@@ -442,9 +443,11 @@ AI 서버(FastAPI)는 아래 함수만 호출한다. 에이전트 내부(LangGra
   - 과거 처리 기록이 하나도 없으면 `null`이다
   - 점검: 2026-10월 이후 처리 기록이 있는 반품 3,319건에서 실제 처리와 68.0% 일치(같은 유력 원인의 과거 반품 기준은 67.2%, `scripts/eval_service_action.py`). 제안이며, 처리 결정은 CS가 한다
 - `cause_candidates[].score`: 0~1. 같은 응답 안의 순위 비교용이며, 확률이 아니다. 재검토 루프를 돌았으면 재검토 점수(원래 점수 + 인접 반품 비율 + 생산 기록 근거를 0~1로 다시 맞춘 값)다.
-- `trace[].messages` (추가): 그 단계의 에이전트가 다른 에이전트에게 보낸 메시지 `[{"from": "QA", "to": "MANUFACTURING", "type": "REQUEST", "content": "…"}]`. `type`은 `REQUEST`(요청) / `REPORT`(보고) / `DECISION`(판정 전달). 재검토 루프의 메시지는 5번 단계에 모인다. 분석당 평균 13개.
+- `trace[].messages` (추가): 그 단계의 에이전트가 다른 에이전트에게 보낸 메시지 `[{"id": 7, "from": "QA", "to": "MANUFACTURING", "type": "REQUEST", "content": "…", "data": {"investigation": "neighbor_returns", "causes": ["OL_ETCH_RESIDUE", …]}}, {"id": 8, "from": "MANUFACTURING", "to": "CAUSE_ANALYSIS", "type": "REPORT", "content": "…", "data": {…}, "reply_to": 7}]`. `type`은 `REQUEST`(요청) / `REPORT`(보고) / `DECISION`(판정 전달). `id`는 분석 안에서 보낸 순서(1부터), `reply_to`는 이 메시지가 답하는 요청의 `id`(없으면 생략), `data`는 받는 에이전트가 쓰는 값(없으면 생략). 재검토 루프의 메시지는 5번 단계에 모인다. 분석당 평균 13개, 요청은 모두 응답된다.
+- `trace[].failed` (추가): 그 단계가 실패해 기본값으로 계속했으면 오류 요약(`"RuntimeError: …"`). 그 단계의 `action`은 "실패: 기본값으로 계속 (…)".
 - `trace`: 항상 7단계다. 재검토 루프를 돌면 그 과정은 5번 단계(QA) 안에 들어간다: 5번 `action`은 "후보별 근거 검토 → 제조 추가 조사 → 원인 재정렬 (1순위 유지) → 재검토, …"처럼 한 줄로 요약하고, `trace[4].substeps`에 4개 기록(QA 추가 조사 요청 → 제조 추가 조사 → 원인분석 재검토 순위 → QA 재검토)이 `step`, `agent`, `action`, `tools`, `llm_used`, `elapsed_ms`로 들어간다. 5번의 `elapsed_ms`는 하위 기록의 합이다. `progress.steps_total`은 7.
 - `model_versions.cause_ranker`: 원인 후보 학습 재정렬(WBS 4.12) 모델 이름, 꺼져 있으면 `null`. 운영은 켜져 있고 `cause-lr-2026-12-01`(3~11월 학습, 2026-12-01 교체)이다. 손으로 정한 점수의 상위 3개 안에서만 순서를 바꾸고, 그 3개의 `score`는 모델 확률이 된다. 필드와 모양은 같다(결과 `results/20261120_cause_ranker_agent_v5.md`, 교체 근거 `results/20261201_retrain_v6.md`). 설정한 모델 파일을 읽지 못하면 분석을 멈추지 않고 규칙 순서로 계속하며 `cause_ranker`는 `null`, `warnings`에 `CAUSE_RANKER_UNAVAILABLE`이 들어간다.
+- `orchestration` (2026-12-02 추가): 이번 분석에서 에이전트가 실제로 어떻게 연동됐는지(협업 맵용). `{"route": "EXISTING_LOT", "label", "reason", "path": [{"step": 1, "agent": "ORCHESTRATOR"}, …, {"step": 5, "agent": "QA", "substeps": ["QA", "MANUFACTURING", "CAUSE_ANALYSIS", "QA"]}, …], "parallel": [["QA", "MANUFACTURING"]], "loop": {"ran": true, "reason": "1순위 … 근거 부족 …", "top_changed": false, "note": "1순위 유지"}, "skipped": [], "failed": [], "messages": 15, "requests": 4, "answered": 4}`. `path[].failed`가 `true`면 그 단계가 실패해 기본값으로 계속했다. `skipped`는 경로 때문에 생략한 단계(재질의 경로: `["MANUFACTURING:개선안"]`).
 - `analysis_plan` (2026-12-02 추가): 오케스트레이터의 분석 경로. `{"route": "EXISTING_LOT", "label": "기존 판정 확인 경로", "reason": "같은 Lot에 QA 원인 판정 19건 (RMA-08668)", "lot_decisions": [{"rma_id", "cause_code"}]}`. `route`는 `REQUERY` / `EXISTING_LOT` / `STANDARD`.
 - `incident` (추가): 제조 에이전트의 판단. `{"status": "ONGOING", "basis": "…", "neighbor_returns": 2, "where": "OLE-02 ±2일", "containment": "같은 설비·자재를 공유한 Lot의 재고 출하 보류와 선별을 검토합니다"}`. `status`는 `ONGOING`(진행 중 사건) / `NEW`(새 사건) / `UNKNOWN`(Lot 없음). CS 화면에는 보이지 않는다.
 - `cause_comparison` (추가): 원인분석 에이전트의 1·2순위 비교, 후보가 1개면 `null`. `{"top", "runner_up", "margin": 0.07, "close_call": true, "only_top": ["공정 신호"], "only_runner_up": [], "why_top": "…", "tell_apart": [{"cause_code", "cause_name", "check": "원인별 필요 근거"}]}`. `close_call`은 점수 차 0.10 미만(2026-09~12: 1순위 정답 57.6%, 아니면 94.3%). CS 화면에는 보이지 않는다.
@@ -458,7 +461,7 @@ AI 서버(FastAPI)는 아래 함수만 호출한다. 에이전트 내부(LangGra
 - 단발 불량처럼 장비를 특정할 수 없으면 `equipment_id`는 `null`이다. 화면에는 "특정 불가(단발)"로 표시한다.
 - `drafts.improvement.*[].standard_action`: 기준 테이블의 표준 조치 원문. `action`은 제조 에이전트가 이 Lot 근거에 맞춰 구체화한 문장(LLM이 꺼져 있으면 표준 조치와 같다).
 - `trace[].llm_used`: 그 단계의 문장을 LLM이 썼으면 `true`. `model_versions.llm`이 `null`이면 LLM 없이 템플릿 문장이다.
-- `warnings`: `LLM_UNAVAILABLE`(LLM 호출 실패, 상태 `PARTIAL`, 템플릿 문장 사용), `LLM_OUTPUT_REJECTED`(LLM 문장에 근거에 없는 숫자가 있어 템플릿 사용), `NO_CONFIRMED_CASE`, `NO_LOT`, `MODE_A_NOT_READY`, `SYMPTOM_NOT_CONFIRMED`(접수 증상이 정보 부족·분류 불가. 원인 후보는 참고용이고, 고객 회신 초안은 원인 대신 재질의를 담는다), `CAUSE_RANKER_UNAVAILABLE`(학습 재정렬 모델을 읽지 못해 규칙 순서로 냄. 결과 모양은 같고 상태는 `SUCCEEDED`/`PARTIAL` 그대로).
+- `warnings`: `LLM_UNAVAILABLE`(LLM 호출 실패, 상태 `PARTIAL`, 템플릿 문장 사용), `LLM_OUTPUT_REJECTED`(LLM 문장에 근거에 없는 숫자가 있어 템플릿 사용), `NO_CONFIRMED_CASE`, `NO_LOT`, `MODE_A_NOT_READY`, `SYMPTOM_NOT_CONFIRMED`(접수 증상이 정보 부족·분류 불가. 원인 후보는 참고용이고, 고객 회신 초안은 원인 대신 재질의를 담는다), `CAUSE_RANKER_UNAVAILABLE`(학습 재정렬 모델을 읽지 못해 규칙 순서로 냄. 결과 모양은 같고 상태는 `SUCCEEDED`/`PARTIAL` 그대로), `AGENT_FAILED`(한 에이전트 단계가 실패해 기본값으로 계속함. 상태 `PARTIAL`, 어느 단계인지는 `orchestration.failed`와 `trace[].failed`).
 - `cause_candidates[].other_equipment`: 이 Lot이 같은 공정을 여러 장비로 나눠 지났을 때 나머지 장비 목록(신호 강한 순). 보통 빈 배열이다.
 - 자재 원인이면 `process_id`는 `"MATERIAL"`이고, `evidence`에 문제 자재 Lot이 들어간다.
 - 같은 원인이 한 번도 확정된 적이 없어서 근거가 될 과거 사례가 없으면, 후보는 비어 있고 `warnings`에 `NO_CONFIRMED_CASE`가 들어간다.
