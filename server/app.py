@@ -17,12 +17,14 @@ Analysis jobs live in memory (spec 3-0): a restart loses them and Spring maps th
 import json
 import logging
 import os
+import re
 import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
-from datetime import datetime
+from contextvars import ContextVar
+from datetime import datetime, timezone
 
 import jwt
 from fastapi import Depends, FastAPI, Header, Query, Request
@@ -135,7 +137,8 @@ class Jobs:
             stamp = datetime.now(KST)
             job = {"analysis_id": f"ana-{stamp:%Y%m%d}-{rma_id.split('-')[-1]}-{uuid.uuid4().hex[:6]}",
                    "rma_id": rma_id, "as_of": as_of, "mode": mode, "status": "QUEUED", "created_at": _now(),
-                   "started": None, "completed_at": None, "progress": None, "output": None, "error": None}
+                   "started": None, "completed_at": None, "progress": None, "output": None, "error": None,
+                   "request_id": REQUEST_ID.get()}   # the worker thread logs under the request that started it
             self.jobs[job["analysis_id"]] = job
             self._trim()
             snapshot = dict(job)  # the worker may start before the response is written
@@ -148,6 +151,13 @@ class Jobs:
             del self.jobs[key]
 
     def _run(self, job, top_k, include_drafts):
+        token = REQUEST_ID.set(job.get("request_id", ""))
+        try:
+            self._run_job(job, top_k, include_drafts)
+        finally:
+            REQUEST_ID.reset(token)
+
+    def _run_job(self, job, top_k, include_drafts):
         job["status"], job["started"] = "RUNNING", time.monotonic()
 
         def progress(agent, done, total):
@@ -228,15 +238,58 @@ def _secret_from_env():
     return secret
 
 
+# ---------- request id
+# One request is found under the same id in the frontend, Spring and AI logs. Spring sends X-Request-ID (taken from
+# the ingress or made by Spring); a call without one gets a new id. The id is returned in the response header.
+REQUEST_ID_HEADER = "X-Request-ID"
+REQUEST_ID = ContextVar("request_id", default="")
+_VALID_REQUEST_ID = re.compile(r"[A-Za-z0-9._-]{1,64}")   # goes into log lines as is: no newlines or quotes
+
+
+def accept_or_create_request_id(incoming):
+    if incoming and _VALID_REQUEST_ID.fullmatch(incoming):
+        return incoming
+    return uuid.uuid4().hex
+
+
 # ---------- logging
 class KstFormatter(logging.Formatter):
-    """`2026-12-02T18:58:35.918+09:00 INFO [rma_agent.agents.llm] ...`: same clock and shape as the Spring logs."""
+    """`2026-12-02T18:58:35.918+09:00 INFO [req-id] [rma_agent.agents.llm] ...`: same clock and shape as the
+    Spring logs. The request id is empty outside a request."""
 
     def formatTime(self, record, datefmt=None):
         return datetime.fromtimestamp(record.created, KST).isoformat(timespec="milliseconds")
 
+    def format(self, record):
+        record.request_id = REQUEST_ID.get()
+        return super().format(record)
 
-LOG_FORMAT = "%(asctime)s %(levelname)s [%(name)s] %(message)s"
+
+LOG_FORMAT = "%(asctime)s %(levelname)s [%(request_id)s] [%(name)s] %(message)s"
+
+
+class EcsJsonFormatter(logging.Formatter):
+    """One JSON object per line with the same fields as Spring's structured logs (Elastic Common Schema), so one
+    log search covers both: @timestamp, log.level, log.logger, message, request_id, service.name, error.*"""
+    LEVELS = {"WARNING": "WARN", "CRITICAL": "FATAL"}   # Spring/Logback level names
+
+    def format(self, record):
+        doc = {
+            "@timestamp": datetime.fromtimestamp(record.created, timezone.utc).isoformat(timespec="milliseconds")
+            .replace("+00:00", "Z"),
+            "log": {"level": self.LEVELS.get(record.levelname, record.levelname), "logger": record.name},
+            "process": {"pid": record.process, "thread": {"name": record.threadName}},
+            "service": {"name": "effect-ai", "version": VERSION},
+            "message": record.getMessage(),
+        }
+        request_id = REQUEST_ID.get()
+        if request_id:
+            doc["request_id"] = request_id
+        if record.exc_info:
+            doc["error"] = {"type": record.exc_info[0].__name__, "message": str(record.exc_info[1]),
+                            "stack_trace": self.formatException(record.exc_info)}
+        doc["ecs"] = {"version": "8.11"}
+        return json.dumps(doc, ensure_ascii=False, default=str)
 QUIET_LOGGERS = ("httpx", "httpcore", "openai", "langsmith")   # one INFO line per outgoing HTTP call
 
 
@@ -246,14 +299,16 @@ class _RmaHandler(logging.StreamHandler):
 
 def configure_logging():
     """Without this, uvicorn configures only its own loggers: rma_agent/server INFO lines are dropped and
-    warnings reach stderr with no time, level or module. RMA_LOG_LEVEL (default INFO) sets the level."""
+    warnings reach stderr with no time, level or module. RMA_LOG_LEVEL (default INFO) sets the level,
+    RMA_LOG_FORMAT the shape: text (default) or json (one JSON object per line, for the cluster)."""
     name = os.environ.get("RMA_LOG_LEVEL", "INFO").strip().upper()
     level = logging.getLevelName(name)
     if not isinstance(level, int):
         level, bad = logging.INFO, name
     else:
         bad = None
-    formatter = KstFormatter(LOG_FORMAT)
+    shape = os.environ.get("RMA_LOG_FORMAT", "text").strip().lower()
+    formatter = EcsJsonFormatter() if shape == "json" else KstFormatter(LOG_FORMAT)
     root = logging.getLogger()
     if not any(isinstance(h, _RmaHandler) for h in root.handlers):
         root.addHandler(_RmaHandler())
@@ -264,27 +319,57 @@ def configure_logging():
     for uv in ("uvicorn", "uvicorn.error", "uvicorn.access"):   # same shape for uvicorn's own lines
         for handler in logging.getLogger(uv).handlers:
             handler.setFormatter(formatter)
+    # uvicorn's access line is written outside the request, so it cannot carry the request id or the duration:
+    # RequestContextMiddleware writes the access line instead
+    logging.getLogger("uvicorn.access").setLevel(logging.WARNING)
     for quiet in QUIET_LOGGERS:
         logging.getLogger(quiet).setLevel(max(level, logging.WARNING))
     if bad:
         log.warning("RMA_LOG_LEVEL=%s is not a log level; using INFO", bad)
+    if shape not in ("text", "json"):
+        log.warning("RMA_LOG_FORMAT=%s is not text or json; using text", shape)
 
 
 # ---------- access log
-class SkipHealthAccessLog(logging.Filter):
-    """Drop uvicorn access-log lines for successful status checks (Kubernetes probes every 5-10 s, Spring's
-    GET /api/ai/health for the screen banner every 60 s). Failures (non-200) are still logged."""
-    PATHS = tuple(f"{BASE}/{p}" for p in ("live", "ready", "status", "health"))
-
-    def filter(self, record):
-        args = record.args  # uvicorn: (client, method, path with query, http version, status)
-        if isinstance(args, tuple) and len(args) == 5 and args[4] == 200:
-            path = str(args[2]).split("?", 1)[0]
-            return path not in self.PATHS
-        return True
+access_log = logging.getLogger("rma_server.access")
+HEALTH_PATHS = frozenset(f"{BASE}/{p}" for p in ("live", "ready", "status", "health"))
 
 
-_ACCESS_FILTER = SkipHealthAccessLog()
+class RequestContextMiddleware:
+    """Sets the request id for every log line of the request, returns it in X-Request-ID and writes one access
+    line `POST /ai/v1/analyses 202 35ms` (path only: no query string). Successful status checks (Kubernetes probes
+    every 5-10 s, Spring's GET /api/ai/health for the screen banner every 60 s) are not written; failures are."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        incoming = dict(scope.get("headers") or []).get(REQUEST_ID_HEADER.lower().encode(), b"")
+        request_id = accept_or_create_request_id(incoming.decode("latin-1"))
+        token = REQUEST_ID.set(request_id)
+        status = {"code": 500}
+        started = time.perf_counter()
+
+        async def send_with_id(message):
+            if message["type"] == "http.response.start":
+                status["code"] = message["status"]
+                message["headers"] = [*message.get("headers", []),
+                                      (REQUEST_ID_HEADER.lower().encode(), request_id.encode())]
+            await send(message)
+
+        try:
+            await self.app(scope, receive, send_with_id)
+        except Exception:
+            log.exception("unhandled error on %s", scope["path"])   # here, so the line has the request id
+            raise
+        finally:
+            if not (status["code"] == 200 and scope["path"] in HEALTH_PATHS):
+                access_log.info("%s %s %d %dms", scope["method"], scope["path"], status["code"],
+                                (time.perf_counter() - started) * 1000)
+            REQUEST_ID.reset(token)
 
 
 # ---------- app
@@ -292,9 +377,6 @@ def create_app(secret=..., runner=None):
     """secret: Spring's jwt.secret, None to skip the token check, default from the environment.
     runner: analysis function (tests pass a fake); default rma_agent.run_analysis."""
     configure_logging()
-    access_log = logging.getLogger("uvicorn.access")
-    if _ACCESS_FILTER not in access_log.filters:
-        access_log.addFilter(_ACCESS_FILTER)
     secret = _secret_from_env() if secret is ... else secret
     jobs = Jobs(runner or rma_agent.run_analysis)
     @asynccontextmanager
@@ -326,6 +408,7 @@ def create_app(secret=..., runner=None):
         yield
 
     app = FastAPI(title="E!ffect RMA AI", version=VERSION, lifespan=lifespan)
+    app.add_middleware(RequestContextMiddleware)
     app.state.jobs = jobs
     auth = [Depends(_auth_dependency(secret))]
 
@@ -345,16 +428,15 @@ def create_app(secret=..., runner=None):
                             status_code=400)
 
     @app.exception_handler(Exception)
-    async def internal(request, exc):
-        log.exception("unhandled error on %s", request.url.path)
+    async def internal(request, exc):   # already logged with the request id by RequestContextMiddleware
         return JSONResponse({"detail": "AI 서버 내부 오류", "code": "INTERNAL_ERROR"}, status_code=500)
 
     @app.post(f"{BASE}/classify", dependencies=auth)
-    def classify(req: ClassifyRequest, x_request_id: str | None = Header(default=None)):
+    def classify(req: ClassifyRequest):
         out = rma_agent.classify(req.raw_text, detection_stage=req.detection_stage,
                                  part_no=req.reported_part_no or req.part_no, customer_id=req.customer_id,
                                  as_of=req.as_of)
-        return {"request_id": x_request_id or f"req-{uuid.uuid4().hex[:4]}", **({"rma_id": req.rma_id} if req.rma_id else {}),
+        return {"request_id": REQUEST_ID.get(), **({"rma_id": req.rma_id} if req.rma_id else {}),
                 **out}
 
     @app.post(f"{BASE}/triage", dependencies=auth)
