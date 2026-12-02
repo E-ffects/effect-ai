@@ -234,3 +234,36 @@ def test_health_access_log_skips_only_successful_status_checks():
     assert kept("/ai/v1/ready", 503)                 # failures stay visible
     assert kept("/ai/v1/analyses/ana-1", 200)        # other routes stay visible
     assert kept("/ai/v1/healthz", 200)
+
+
+def test_configure_logging_formats_app_logs_once_with_level_from_env(monkeypatch):
+    import logging
+
+    root = logging.getLogger()
+    before = root.level
+    try:
+        monkeypatch.setenv("RMA_LOG_LEVEL", "debug")
+        server.configure_logging()
+        server.configure_logging()
+        ours = [h for h in root.handlers if isinstance(h, server._RmaHandler)]
+        assert len(ours) == 1                                    # not added twice
+        assert root.level == logging.DEBUG
+        assert logging.getLogger("httpx").level == logging.WARNING   # per-request lines stay quiet
+
+        record = logging.LogRecord("rma_agent.agents.llm", logging.WARNING, __file__, 0, "LLM %s failed: %s",
+                                   ("classify", "timeout"), None)
+        line = ours[0].formatter.format(record)
+        assert line.endswith(" WARNING [rma_agent.agents.llm] LLM classify failed: timeout")
+        assert line[:29].endswith("+09:00") and line[10] == "T"   # 2026-12-02T18:58:35.918+09:00
+
+        access = logging.LogRecord("uvicorn.access", logging.INFO, __file__, 0, '%s - "%s %s HTTP/%s" %d',
+                                   ("10.0.0.1:1234", "POST", "/ai/v1/analyses", "1.1", 202), None)
+        assert ours[0].formatter.format(access).endswith(
+            ' INFO [uvicorn.access] 10.0.0.1:1234 - "POST /ai/v1/analyses HTTP/1.1" 202')
+
+        monkeypatch.setenv("RMA_LOG_LEVEL", "loud")
+        server.configure_logging()
+        assert root.level == logging.INFO                        # unknown value falls back to INFO
+    finally:
+        monkeypatch.delenv("RMA_LOG_LEVEL", raising=False)
+        root.setLevel(before)
