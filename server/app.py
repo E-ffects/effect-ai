@@ -10,7 +10,7 @@ Run (port 8080, base path /ai/v1):
 
 Auth: Spring sends `Authorization: Bearer <service token>` signed with its jwt.secret (HMAC, the secret's UTF-8
 bytes, as jjwt Keys.hmacShaKeyFor). Required claims: role = "SYSTEM", exp. `type`, when present, must be ACCESS.
-GET /health needs no token (status checks and probes).
+GET /live, /ready, /status and /health need no token (Kubernetes probes and status checks).
 
 Analysis jobs live in memory (spec 3-0): a restart loses them and Spring maps the 404 to ANALYSIS_LOST.
 """
@@ -359,8 +359,23 @@ def create_app(secret=..., runner=None):
                   weights: str | None = None):
         return rma_agent.response_priority(as_of=as_of, weights=_weights(weights), limit=limit)
 
-    @app.get(f"{BASE}/health")
-    def health():
+    # Kubernetes probes and status (issue #21): liveness answers without touching anything, readiness checks the DB
+    # only, the detailed state (RAG, masking, models, refresh) is computed only when someone asks (/status).
+    @app.get(f"{BASE}/live")
+    def live():
+        return {"status": "ok"}
+
+    @app.get(f"{BASE}/ready")
+    def ready():
+        from fastapi.responses import JSONResponse
+        from rma_agent.agents.runtime import get_runtime
+        try:
+            get_runtime().conn.execute("select 1").fetchone()
+            return {"status": "ok", "db": "ok"}
+        except Exception:
+            return JSONResponse(status_code=503, content={"status": "unavailable", "db": "down"})
+
+    def status():
         from rma_agent.agents.graph import RULES_VERSION
         from rma_agent.agents.llm import model_name
         from rma_agent.agents.runtime import get_runtime
@@ -373,8 +388,12 @@ def create_app(secret=..., runner=None):
         from rma_agent import rag
         from rma_agent import privacy, ranker, similar_rank
         from rma_agent.agents import runtime
-        return {"status": "ok" if db == "ok" else "degraded", "db": db, "llm": llm, "rag": rag.status(), "rag_store": rag.store_status(), "refresh": runtime.watch_status(),
-                "cause_ranker": ranker.status(), "similar_model": similar_rank.status(), "masking": privacy.status(),
-                "version": VERSION, "rules": RULES_VERSION}
+        return {"status": "ok" if db == "ok" else "degraded", "db": db, "llm": llm, "rag": rag.status(),
+                "rag_store": rag.store_status(), "rag_store_fallbacks": rag.store_fallbacks(),
+                "refresh": runtime.watch_status(), "cause_ranker": ranker.status(), "similar_model": similar_rank.status(),
+                "masking": privacy.status(), "version": VERSION, "rules": RULES_VERSION}
+
+    app.get(f"{BASE}/status")(status)
+    app.get(f"{BASE}/health")(status)   # same body, kept for Spring and the probes until they move to /live, /ready
 
     return app

@@ -584,13 +584,16 @@ def retrieve(intent, query, as_of, audience, exclude_rma=None):
         return [], ["RAG_NOT_READY"]
     plan = [({"CASE"}, CS_RETRIEVE[intent])] if audience == "CS" and intent in CS_RETRIEVE else \
         [] if audience == "CS" else RETRIEVE.get(intent, [])
-    hits, seen = [], set()
+    hits, seen, warnings = [], set(), []
     for types, k in plan:
-        for h in index.search(query, as_of=as_of, audience=audience, types=types, k=k, exclude_rma=exclude_rma):
+        for h in index.search(query, as_of=as_of, audience=audience, types=types, k=k, exclude_rma=exclude_rma,
+                              warnings=warnings):
             if h["doc_id"] not in seen and h["score"] >= MIN_HIT_SCORE:
                 seen.add(h["doc_id"])
                 hits.append(h)
-    return hits, []  # character-only search (no embeddings) is shown in /health as rag: "lexical"
+    # RAG_STORE_FALLBACK / RAG_EMBEDDING_FALLBACK when this question was searched by characters only
+    # (an index built without embeddings is shown in /status as rag: "lexical")
+    return hits, warnings
 
 
 def _related_to_rma(hits, context, message=""):

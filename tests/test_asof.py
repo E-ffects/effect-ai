@@ -96,3 +96,30 @@ def test_return_with_cause_applied_at_intake_is_not_its_own_case(conn, library):
     for (rma_id,) in rows:
         store = AsOfStore(conn, analysis_start(conn, rma_id), library, subject=rma_id)
         assert rma_id not in {c.rma_id for c in store.past_cases()}
+
+
+def test_lot_recurrences_follow_the_latest_review_per_action():
+    """Spring appends a row each time QA decides (2026-12-02): a reversal (RECURRENCE then NOT_RECURRENCE) un-confirms the
+    return, only the latest review known at as_of of each (item, corrective action) counts."""
+    import sqlite3
+    from rma_agent.asof import AsOfStore
+    db = sqlite3.connect(":memory:")
+    db.row_factory = sqlite3.Row
+    db.executescript("""
+        create table rma_item (rma_item_id text, rma_id text, lot_id text);
+        create table recurrence_review (review_id text, rma_item_id text, corrective_action_id text, verdict text,
+                                        reviewed_at text);
+        insert into rma_item values ('I1', 'RMA-1', 'LT-1'), ('I2', 'RMA-2', 'LT-1');
+        insert into recurrence_review values
+          ('R1', 'I1', 'CA-1', 'RECURRENCE',       '2026-12-01T10:00:00+09:00'),
+          ('R2', 'I1', 'CA-1', 'NOT_RECURRENCE',   '2026-12-02T10:00:00+09:00'),
+          ('R3', 'I2', 'CA-1', 'PRE_ACTION_PRODUCT','2026-12-01T10:00:00+09:00'),
+          ('R4', 'I2', 'CA-2', 'RECURRENCE',       '2026-12-01T11:00:00+09:00');""")
+    store = lambda as_of: AsOfStore(db, as_of, library=object())
+    # before the reversal both are confirmed (RMA-2 through its other action)
+    assert [r["rma_id"] for r in store("2026-12-01T23:00:00+09:00").lot_recurrences("LT-1")] == ["RMA-1", "RMA-2"]
+    # after it RMA-1 is not; RMA-2 stays (CA-2 still RECURRENCE)
+    assert [r["rma_id"] for r in store("2026-12-02T23:00:00+09:00").lot_recurrences("LT-1")] == ["RMA-2"]
+    # QA confirms again later: back
+    db.execute("insert into recurrence_review values ('R5', 'I1', 'CA-1', 'RECURRENCE', '2026-12-03T10:00:00+09:00')")
+    assert [r["rma_id"] for r in store("2026-12-03T23:00:00+09:00").lot_recurrences("LT-1")] == ["RMA-2", "RMA-1"]

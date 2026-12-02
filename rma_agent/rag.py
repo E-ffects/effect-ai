@@ -17,6 +17,11 @@ Embeddings: OpenAI text-embedding-3-small, 512 dimensions, cached in data/rag/<d
 refresh embeds only new or changed documents (about 10,000 documents: one-time cost under 0.1 USD).
 Vectors: in this process's memory (default) or in PostgreSQL with RMA_RAG_STORE=pgvector (rma_agent/rag_store.py,
 same results, shared by every server, nothing re-embedded after a restart).
+When pgvector cannot be used the search still answers, by two fallbacks you can see:
+  - at index build (extension missing, DB down): vectors in memory; /status rag_store = "unavailable: <reason>"
+  - during a search (connection lost, query timeout): this search uses the character score only; the chat reply carries
+    the warning RAG_STORE_FALLBACK and /status rag_store_fallbacks counts it (count, last_at, last_error).
+  A query that cannot be embedded (OpenAI down) gives RAG_EMBEDDING_FALLBACK the same way.
 Settings: RMA_RAG_EMBEDDING=off turns embeddings off (character search only). RMA_RAG_CACHE: cache folder (default
 data/rag; in the container use a writable volume, otherwise the index is re-embedded at every start).
 """
@@ -209,8 +214,10 @@ class RagIndex:
         return "pgvector" if self.store is not None else "hybrid" if self.matrix is not None else "lexical"
 
     def search(self, query, as_of=None, audience="QUALITY", types=None, k=4, exclude_rma=None, intake_label=None,
-               query_vector=None, w_embed=None):
-        """Top k documents for the query known at as_of. Returns [{type, score, rma_id, meta}] (meta filtered for CS)."""
+               query_vector=None, w_embed=None, warnings=None):
+        """Top k documents for the query known at as_of. Returns [{type, score, rma_id, meta}] (meta filtered for CS).
+        warnings: a list to append to when this search fell back to characters only (RAG_STORE_FALLBACK: the pgvector
+        query failed; RAG_EMBEDDING_FALLBACK: the query could not be embedded)."""
         allowed = set(types or {d.type for d in self.docs})
         if audience == "CS":
             allowed &= CS_TYPES
@@ -227,10 +234,17 @@ class RagIndex:
         if self.store is not None:
             try:
                 vec = query_vector if query_vector is not None else self.embedder.embed_query(query)
+            except Exception as exc:
+                log.warning("RAG query embedding failed, character search only: %s", exc)
+                _warn(warnings, "RAG_EMBEDDING_FALLBACK")
+                return self._finish(score, keep, k, as_of, audience)
+            try:
                 return self._finish(self._store_score(vec, keep, lexical, allowed, as_of, exclude_rma, intake_label,
                                                       w_embed), keep, k, as_of, audience)
             except Exception as exc:
                 log.warning("RAG pgvector search failed, character search only: %s", exc)
+                record_store_fallback(exc)
+                _warn(warnings, "RAG_STORE_FALLBACK")
         elif self.matrix is not None:
             try:
                 vec = query_vector if query_vector is not None else self.embedder.embed_query(query)
@@ -239,6 +253,7 @@ class RagIndex:
                 score = w * (self.matrix[keep] @ vec) + (1 - w) * lexical
             except Exception as exc:
                 log.warning("RAG query embedding failed, character search only: %s", exc)
+                _warn(warnings, "RAG_EMBEDDING_FALLBACK")
         return self._finish(score, keep, k, as_of, audience)
 
     def _store_score(self, vec, keep, lexical, types, as_of, exclude_rma, intake_label, w_embed):
@@ -272,6 +287,27 @@ class RagIndex:
 
 
 _index, _lock, _building, _store_problem = None, threading.Lock(), False, None
+# Searches that fell back to characters because the pgvector query failed (since this process started)
+_fallbacks = {"count": 0, "last_at": None, "last_error": None}
+_fallback_lock = threading.Lock()
+
+
+def _warn(warnings, code):
+    if warnings is not None and code not in warnings:
+        warnings.append(code)
+
+
+def record_store_fallback(exc):
+    from datetime import datetime, timedelta, timezone
+    with _fallback_lock:
+        _fallbacks.update(count=_fallbacks["count"] + 1, last_error=f"{type(exc).__name__}: {str(exc)[:200]}",
+                          last_at=datetime.now(timezone(timedelta(hours=9))).isoformat(timespec="seconds"))
+
+
+def store_fallbacks():
+    """For /status: pgvector searches that fell back to characters, the last time and why (null when none)."""
+    with _fallback_lock:
+        return dict(_fallbacks)
 
 
 def get_index(build_if_missing=True):

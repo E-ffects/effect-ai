@@ -363,14 +363,21 @@ class AsOfStore:
         return [r for r in rows if r["rma_id"] != self.subject]
 
     def lot_recurrences(self, lot_id):
-        """Other returns on this lot already confirmed as a recurrence (recurrence_review RECURRENCE) by as_of.
+        """Other returns on this lot confirmed as a recurrence (recurrence_review) by as_of.
 
+        The ledger has one row per review of a return item against a corrective action, appended when QA decides (Spring
+        writes a new row when QA changes its mind, e.g. RECURRENCE then NOT_RECURRENCE). Only the latest review known at
+        as_of of each (item, action) counts; a return is confirmed when that latest verdict is RECURRENCE for some action.
         The same ledger feeds the screen's recurrence alerts, so a return counts as a follow-up only when its lot's
         recurrence has already been confirmed (and alerted)."""
-        rows = self._rows("""select distinct i.rma_id, min(v.reviewed_at) reviewed_at
-                             from recurrence_review v join rma_item i using(rma_item_id)
-                             where i.lot_id=? and v.verdict='RECURRENCE' and v.reviewed_at<=?
-                             group by i.rma_id order by reviewed_at, i.rma_id""", (lot_id, self.as_of), "reviewed_at")
+        rows = self._rows("""select i.rma_id, min(v.reviewed_at) reviewed_at
+                             from (select rma_item_id, verdict, reviewed_at,
+                                          row_number() over (partition by rma_item_id, corrective_action_id
+                                                             order by reviewed_at desc, review_id desc) latest
+                                   from recurrence_review where reviewed_at<=?) v
+                             join rma_item i using(rma_item_id)
+                             where i.lot_id=? and v.latest=1 and v.verdict='RECURRENCE'
+                             group by i.rma_id order by reviewed_at, i.rma_id""", (self.as_of, lot_id), "reviewed_at")
         return [r for r in rows if r["rma_id"] != self.subject]
 
     def applied_causes(self, lot_ids):

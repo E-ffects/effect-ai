@@ -170,7 +170,7 @@ AI 서버(FastAPI)는 아래 함수만 호출한다. 에이전트 내부(LangGra
 | 3 | `GET /analyses/{analysis_id}` | 조회 | 0.5초 이내 | 결과·진행 상태. B안 5~15초, A안 15~60초 후 완료 |
 | 4 | `GET /claims/{rma_id}/similar` | 바로 응답 | 2초 이내 | RMA 상세, 챗봇 |
 | 5 | `POST /cases/refresh` | 바로 응답 | 1초 이내 | 승인·확정 후 사례 저장소 갱신 알림 |
-| 6 | `GET /health` | 바로 응답 | — | 상태 확인 (LLM 연결 포함) |
+| 6 | `GET /status` (`/health`), `GET /live`, `GET /ready` | 바로 응답 | — | 상세 상태 / 쿠버네티스 생존·준비 확인 (3-6) |
 | 7 | `POST /triage` | 바로 응답 | 0.5초 이내 | 새 접수의 QA 판정안(분석 수준). Spring이 바로 `qa_triage`에 저장(임시 판정만 품질관리자 확인 후) |
 
 | 8 | `POST /chat` | 바로 응답 | 3초 이내 (LLM 12초 제한) | 에이전트 패널 질문 (3-9) |
@@ -676,7 +676,13 @@ AI 서버(FastAPI)는 아래 함수만 호출한다. 에이전트 내부(LangGra
 }
 ```
 
-- **재발 검토 요청 알림(Spring)과의 관계**: `same_lot_followup`은 참고 정보다. 화면에서 QA가 내린 재발 판정은 `app.rma_recurrence_decision`에 저장되고 AI가 읽는 `recurrence_review`에는 들어가지 않으므로, 운영에서는 이 값이 거의 `true`가 되지 않는다. 같은 Lot 반품마다 알림이 반복되지 않게 하려면 Spring이 `(checks.lot_id, checks.cause_code)` 기준으로 검토 요청을 한 번만 만든다.
+- **재발 검토 요청 알림(Spring)과의 관계**: `same_lot_followup`은 참고 정보다. 같은 Lot 반품마다 알림이 반복되지 않게 하려면 Spring이 `(checks.lot_id, checks.cause_code)` 기준으로 검토 요청을 한 번만 만든다.
+- **QA 재발 판정의 기록 (2026-12-02 합의)**: QA가 화면에서 재발 여부를 확정하면 Spring이 `app.rma_recurrence_decision`과 함께 `pcb.recurrence_review`에도 **새 행을 추가**한다(덮어쓰지 않음). 그래야 `same_lot_followup`, 대책별 재발 건수, 재발률·효과율 KPI가 QA 판정과 맞는다.
+  - 행 단위: 품목(`rma_item_id`) × 대책(`corrective_action_id`). 대책이 없으면(`recurrence_check.status`가 `NOT_APPLICABLE`) 기록하지 않는다.
+  - `verdict`: 재발·확산형 재발 → `RECURRENCE`(범위 밖 여부는 대책 범위와 Lot 이력으로 다시 계산), 조치 전 생산품 → `PRE_ACTION_PRODUCT`, 원인 재검토 → `PENDING_CAUSE_REVIEW`, 대책이 있는데 재발이 아니라고 판정(신규) → `NOT_RECURRENCE`.
+  - `lot_produced_after_action`·`symptom_match`는 저장된 분석의 `recurrence_check.checks`(`produced_after_action`, `symptom_confirmed`)에서, `cause_match`는 **QA가 채택한 원인 = 대책의 원인**인지로 채운다. QA가 AI 1순위와 다른 원인을 채택하면 AI가 고른 대책은 쓰지 않는다(채택 원인의 대책을 쓰거나 기록하지 않음).
+  - `reviewed_at`: 확정 시각, `+09:00` 형식(AI가 분석 시점과 문자열로 비교).
+  - AI는 분석할 때마다 DB를 직접 읽으며(갱신 불필요), (품목, 대책)마다 분석 시점까지의 **가장 최근 판정**만 본다. 그래서 재발에서 신규로 바꾸면 그 뒤 분석부터 후속 반품으로 세지 않는다.
 - 정확도 (v6, `results/20261130_recurrence_lot_v6_confirmed.md`): 재발 사건 5/5, Lot 72.2%, 반품 82.0%. Lot 단위 정밀도 47.8%라서 AI 제안은 확정이 아니라 **검토 요청**으로 쓴다.
 
 #### 기존 불량 추가 반품 (`result.existing_issue`)
@@ -769,10 +775,23 @@ Spring이 승인·확정 결과를 DB에 저장한 **뒤에** 호출한다. AI�
 {"rma_id": "RMA-08927", "indexed": true, "case_count": 9924}
 ```
 
-### 3-6. `GET /health`
+### 3-6. `GET /status` (= `GET /health`), `GET /live`, `GET /ready`
+토큰 없이 호출한다. 쿠버네티스 확인 경로와 상세 상태를 나눈다(2026-12-02, 이슈 #21).
+
+| 경로 | 하는 일 | 응답 | 용도 |
+|---|---|---|---|
+| `GET /live` | 아무것도 확인하지 않음 | 200 `{"status": "ok"}` | 생존 확인(startup·liveness). DB가 끊겨도 200이라 파드를 재시작하지 않는다 |
+| `GET /ready` | DB 연결만 확인 | 200 `{"status": "ok", "db": "ok"}` / 503 `{"status": "unavailable", "db": "down"}` | 준비 확인(readiness). 실패하면 트래픽만 빠진다 |
+| `GET /status` | 아래 상세 상태 전체 | 200 | 사람·대시보드가 볼 때. 매번 DB와 각 구성요소 상태를 계산하므로 확인 경로로 반복 호출하지 않는다 |
+| `GET /health` | `/status`와 같은 응답 | 200 | 기존 호환용 |
+
+`/status` 응답:
 ```json
-{"status": "ok", "db": "ok", "llm": "ok", "rag": "hybrid", "rag_store": "memory",
- "cause_ranker": "cause-lr-2026-12-01", "similar_model": "similar-lr-2026-12-01", "version": "0.1.0", "rules": "pcb-v6"}
+{"status": "ok", "db": "ok", "llm": "ok", "rag": "pgvector", "rag_store": "pgvector",
+ "rag_store_fallbacks": {"count": 0, "last_at": null, "last_error": null},
+ "refresh": {"interval_s": 300, "checked_at": "2026-12-02T10:05:00+09:00", "refreshed_at": "2026-12-02T10:00:00+09:00", "reason": "startup"},
+ "cause_ranker": "cause-lr-2026-12-01", "similar_model": "similar-lr-2026-12-01",
+ "masking": {"mode": "on", "ner": "loaded"}, "version": "0.1.0", "rules": "pcb-v6"}
 ```
 | 필드 | 값 |
 |---|---|
@@ -783,6 +802,8 @@ Spring이 승인·확정 결과를 DB에 저장한 **뒤에** 호출한다. AI�
 | `rag_store` | 벡터 저장 위치: `memory`(기본) / `pgvector`(`RMA_RAG_STORE=pgvector`, 스키마 `ai_rag`) / `unavailable: 이유`(pgvector를 못 써 메모리로 대신함) / `not_built` |
 | `cause_ranker` | 원인 재정렬 모델 이름 / `off` / `unavailable: 이유`(규칙 순서로 분석) |
 | `similar_model` | 유사 사례 모델 이름 / `off` / `unavailable: 이유`(문장 유사도만) |
+| `rag_store_fallbacks` | 검색 중 pgvector 조회가 실패해 글자 검색으로 답한 횟수(서버 시작 이후), 마지막 시각, 이유 `{"count", "last_at", "last_error"}`. 그 질문의 챗봇 응답에는 경고 `RAG_STORE_FALLBACK`이 붙는다(3-9) |
+| `masking` | 고객 원문 마스킹 `{"mode": "on" / "rules" / "off", "ner": "loaded" / …}`. 마스킹을 못 하면 원문을 외부로 보내지 않는다 |
 | `refresh` | 사례·기준표 갱신 상태 `{"interval_s": 300, "checked_at", "refreshed_at", "reason"}`. `reason`: `startup` / `POST /cases/refresh` / `periodic check: source changed` |
 
 `llm`이 `off`이거나 LLM 호출이 실패하면 분석 결과가 `PARTIAL`로 나온다. 모델·저장소를 못 쓰는 경우에도 분석과 챗봇은 멈추지 않으며, 여기서 이유를 확인한다.
@@ -950,6 +971,7 @@ AI 서버는 대화를 저장하지 않는다. Spring이 질문, 최근 대화(�
 - **CS:** 원인·설비·공정·Lot은 문맥에 있어도 쓰지 않는다(Spring 필터에 더한 이중 차단). CS가 원인·근거·Lot·재발을 물으면 LLM 없이 정해진 안내 문구로 답한다. `evidence`는 `SIMILAR_CASE`, `RMA`만.
 - `evidence[].type`: `CAUSE_CANDIDATE`, `LOT`, `SIMILAR_CASE`(RMA 범위·검색된 과거 사례), `RMA`(패턴 근거, 추가 조회한 반품), `KNOWLEDGE`(검색된 기준 문서, `rma_id`는 `null`, 예 `"원인 기준: 외층 에칭 잔동"`). 최대 5개. CS에는 `SIMILAR_CASE`만.
 - `warnings`에 `RAG_NOT_READY`가 있으면 서버 시작 직후 색인을 만드는 중이라 검색 없이 답한 것이다(캐시가 있으면 약 3초).
+- `warnings`에 `RAG_STORE_FALLBACK`이 있으면 이 질문을 검색하는 중 pgvector 조회가 실패해(연결 끊김, 시간 초과 등) 글자 검색만으로 답한 것이다. `RAG_EMBEDDING_FALLBACK`은 질문을 임베딩하지 못해(외부 API 장애) 글자 검색만 한 것이다. 둘 다 답변 상태는 그대로이며, 누적 횟수는 `/status`의 `rag_store_fallbacks`(3-6)에서 본다.
 - 시간: 문맥만으로 답하면 LLM 1회, 실측 1~3초. RMA·`QUALITY` 질문은 조회 선택에 LLM 1회가 더해져 실측 3~4초. LLM 호출 제한 12초(재시도 없음), Spring 제한 20초.
 - 오류: `message` 비어 있음·1,000자 초과, `audience`·`scope` 값 오류, CS의 PATTERN 질문은 400 `INVALID_INPUT`.
 
