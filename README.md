@@ -74,6 +74,7 @@ orchestrator ─┬─ QA: 분석 수준 ────┐
 - `RMA_LLM`: `provider:model`. 기본 `openai:gpt-5.4-mini`, `off`면 템플릿만 쓴다. 사용 금지 모델(gpt-6-astra, gpt-6.1-sol, gpt-6-sol, gpt-5.5-pro)은 설정해도 쓰지 않는다(`llm.BLOCKED_MODELS`).
 - 모델 비교(RMA-08743, 2026-11-18): gpt-4.1-mini는 근거 판정을 틀리게 옮겨 제외, gpt-5.4-mini(약 10초)와 gpt-5.5(약 13초)는 정확. 시연 때 문장 품질을 더 원하면 `openai:gpt-5.5`. Gemini는 `google_genai:모델명`(패키지 `langchain-google-genai`, 키 `GOOGLE_API_KEY`).
 - `OPENAI_API_KEY`: OpenAI 키. 테스트는 LLM을 부르지 않는다(`tests/conftest.py`에서 `RMA_LLM=off`).
+- `RMA_LOG_LEVEL`: 서버 로그 수준. 기본 `INFO`(`DEBUG`, `WARNING`, `ERROR`). 형식은 `2026-12-02T18:58:35.918+09:00 INFO [모듈] 내용`으로 Spring 로그와 같은 시각(한국 시간)·모양. 외부 호출마다 한 줄씩 남기는 httpx·openai·langsmith 로그는 `WARNING` 이상만 남긴다.
 
 ## LangSmith
 `LANGSMITH_API_KEY`(필수), `LANGSMITH_PROJECT`(선택)를 환경 변수로 넣으면 추적이 켜진다. 그래프와 도구 호출이 한 트레이스로 남고, 응답의 `langsmith_run_id`가 그 ID다. 키가 없으면 추적 없이 그대로 실행된다.
