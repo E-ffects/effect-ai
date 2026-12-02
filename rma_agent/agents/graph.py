@@ -37,7 +37,7 @@ from ..domain_profile import get_profile
 from ..errors import AsOfInvalid, ClaimNotFound, InvalidInput, ServiceUnavailable, check_as_of
 
 log = logging.getLogger(__name__)
-PROMPT_VERSION = "agents-0.6"
+PROMPT_VERSION = "agents-0.6.1"
 RULES_VERSION = get_profile()["rules_version"]
 STEPS_TOTAL = 7   # the re-review loop is recorded inside step 5 (trace[4].substeps), so the screen keeps 7 steps
 # All LLM calls of one analysis share this many seconds (server limit 60 s, mode B): a slow LLM turns the rest of the
@@ -69,6 +69,7 @@ class AnalysisState(TypedDict, total=False):
     customer_reply: str
     service_action: dict | None
     recheck_requested: bool
+    incident_requested: bool
     rechecked: bool
     neighbors: dict
     recheck_note: str
@@ -318,15 +319,17 @@ def qa_review(state, rt, store, outcome):
         return ({"qa_review": review, "recurrence": recurrence, "recheck_requested": True, "_sub": True, "_messages": [msg]},
                 f"1순위 {state['candidates'][0]['cause_name']} 근거 {top['evidence_status']} ({missing} 부족) "
                 "→ 제조 에이전트에 후보별 추가 조사 요청", ["causal_requirements", "item_lab_tests"])
+    incident = state.get("incident")
+    if not incident:
+        # No re-review loop: QA cannot judge the verdict without knowing whether this is an ongoing incident, and that
+        # is manufacturing's call (shared equipment / material lots). Ask, and decide after the answer.
+        msg = _msg("MANUFACTURING", "REQUEST", "진행 중 사건 여부 확인 요청: 이 Lot과 설비·자재를 공유한 범위의 같은 증상 반품",
+                   {"question": "incident", "causes": [c["cause_code"] for c in state["candidates"]]})
+        return ({"qa_review": review, "recurrence": recurrence, "recheck_requested": False, "incident_requested": True,
+                 "_sub": True, "_messages": [msg]},
+                "후보별 근거 검토 → 판정 전 제조 에이전트에 진행 중 사건 여부 확인 요청", ["causal_requirements", "item_lab_tests"])
     before = outcome.n_used
     messages = []
-    incident = state.get("incident")
-    if not incident:  # no loop: QA asks manufacturing directly whether this is an ongoing incident
-        incident = manufacturing.incident(rt.masters, store, state["claim"], state["lot_trace"], state["candidates"],
-                                          state.get("neighbors"), state.get("existing_issue"))
-        messages.append(_msg("MANUFACTURING", "REQUEST",
-                             f"진행 중 사건 여부 확인 → {INCIDENT_NAMES[incident['status']]}: {incident['basis']}",
-                             {"incident": incident["status"]}))
     comparison = cause_analysis.compare(rt.masters, state["candidates"])
     review["verdict"] = qa.verdict(state["candidates"], review["candidate_checks"], state["classification"], incident,
                                    state.get("existing_issue"), comparison)
@@ -347,7 +350,9 @@ def qa_review(state, rt, store, outcome):
         action = ("후보별 근거 검토 → 제조 추가 조사 → 원인 재정렬 (" + state.get("recheck_note", "") + ") → 재검토"
                   + verdict)
     else:
-        action = "후보별 근거 검토" + verdict
+        # QA asked manufacturing about the incident: QA -> manufacturing -> QA, shown as one step with substeps
+        update.update(_merge_sub=True, _final_action="제조 답변 반영" + verdict)
+        action = (f"후보별 근거 검토 → 제조 사건 판단 ({INCIDENT_NAMES[incident['status']]}) → 판정" + verdict)
     return (update, action, ["causal_requirements", "item_lab_tests", "recurrence_check"], outcome.n_used > before)
 
 
@@ -377,6 +382,28 @@ def mfg_investigate(state, rt, store, outcome):
     return ({"neighbors": found, "incident": incident, "_sub": True, "_messages": [msg]},
             f"QA 요청 추가 조사: 후보별 공유 설비·자재 인접 Lot의 같은 증상 반품 ({summary}) → {status}",
             ["equipment_runs", "material_lot_users", "lot_returns"])
+
+
+def _incident_fallback(state):
+    incident = {"status": "UNKNOWN", "basis": "제조 사건 판단 실패", "neighbor_returns": 0, "where": None,
+                "containment": "이 Lot 재고를 선별하고, 조사를 다시 실행해 범위를 정합니다"}
+    req = _last(state, "MANUFACTURING", "REQUEST", "QA")
+    return {"incident": incident, "_sub": True,
+            "_messages": [_msg("QA", "REPORT", "판단 보류: 제조 사건 판단 실패", {"incident": "UNKNOWN"}, req and req["id"])]}
+
+
+@_agent(5, "MANUFACTURING", fallback=_incident_fallback)
+def mfg_incident(state, rt, store, outcome):
+    """QA's question without the re-review loop: is this return part of an ongoing incident? Manufacturing judges it
+    from the lot trace (shared equipment / material lots, the lot's QA decisions) and answers QA."""
+    req = _last(state, "MANUFACTURING", "REQUEST", "QA")
+    incident = manufacturing.incident(rt.masters, store, state["claim"], state["lot_trace"], state["candidates"],
+                                      state.get("neighbors"), state.get("existing_issue"))
+    status = INCIDENT_NAMES[incident["status"]]
+    msg = _msg("QA", "REPORT", f"{status}: {incident['basis']}",
+               {"incident": incident["status"], "neighbor_returns": incident["neighbor_returns"]}, req and req["id"])
+    return ({"incident": incident, "_sub": True, "_messages": [msg]},
+            f"QA 요청 사건 판단: {status} ({incident['basis']})", ["equipment_runs", "material_lot_users", "lot_returns"])
 
 
 def _recheck_fallback(state):
@@ -423,10 +450,7 @@ def _open_requests(state, agent):
 def mfg_improvement(state, rt, store, outcome):
     incident = state["incident"]
     decision = _last(state, "MANUFACTURING", "DECISION", "QA")
-    # QA asked during its review whether this is an ongoing incident (no re-review loop): answer it formally
-    answers = [_msg("QA", "REPORT", f"{INCIDENT_NAMES[incident['status']]}: {incident['basis']}",
-                    {"incident": incident["status"], "neighbor_returns": incident["neighbor_returns"]}, r["id"])
-               for r in _open_requests(state, "MANUFACTURING") if r["from"] == "QA" and "incident" in r.get("data", {})]
+    answers = []
     skip = _last(state, "MANUFACTURING", "DECISION", "ORCHESTRATOR")
     if skip and "MANUFACTURING:개선안" in skip.get("data", {}).get("skip", []):
         msg = _msg("CS", "REPORT", f"격리 조치: {incident['containment']}", {"containment": incident["containment"]},
@@ -482,7 +506,7 @@ def cs_reply(state, rt, store, outcome):
 def orchestration(state, trace):
     """How the agents worked together in this analysis, for the screen's collaboration map (result.orchestration)."""
     msgs = [m for t in trace for m in t.get("messages", [])]
-    loop = next((t for t in trace if t.get("substeps")), None)
+    ran = bool(state.get("rechecked"))   # step 5 also has substeps when QA only asked about the incident
     requests = [m for m in msgs if m["type"] == "REQUEST"]
     answered = {m.get("reply_to") for m in msgs if m.get("reply_to") is not None}
     first_request = next((m for m in msgs if m["from"] == "QA" and m["to"] == "MANUFACTURING" and m["type"] == "REQUEST"
@@ -492,8 +516,8 @@ def orchestration(state, trace):
         "path": [{"step": i, "agent": t["agent"], **({"substeps": [s["agent"] for s in t["substeps"]]} if t.get("substeps") else {}),
                   **({"failed": True} if t.get("failed") else {})} for i, t in enumerate(trace, 1)],
         "parallel": [["QA", "MANUFACTURING"]],   # steps 2 and 3 run at the same time
-        "loop": {"ran": bool(loop), "reason": first_request["content"] if first_request else None,
-                 "top_changed": bool(loop) and state.get("recheck_note", "").startswith("1순위") and "유지" not in state.get("recheck_note", ""),
+        "loop": {"ran": ran, "reason": first_request["content"] if ran and first_request else None,
+                 "top_changed": ran and state.get("recheck_note", "").startswith("1순위") and "유지" not in state.get("recheck_note", ""),
                  "note": state.get("recheck_note")},
         "skipped": state["plan"].get("skip", []),
         "failed": list(dict.fromkeys(state.get("failed", []))),
@@ -506,7 +530,7 @@ def build_graph():
     g = StateGraph(AnalysisState)
     for name, fn in (("orchestrator", orchestrator), ("qa_triage", qa_triage), ("mfg_trace", mfg_trace),
                      ("cause_analysis", cause_node), ("qa_review", qa_review), ("mfg_investigate", mfg_investigate),
-                     ("cause_recheck", cause_recheck), ("mfg_improvement", mfg_improvement), ("cs_reply", cs_reply)):
+                     ("cause_recheck", cause_recheck), ("mfg_incident", mfg_incident), ("mfg_improvement", mfg_improvement), ("cs_reply", cs_reply)):
         g.add_node(name, fn)
     g.add_edge(START, "orchestrator")
     g.add_edge("orchestrator", "qa_triage")
@@ -514,8 +538,11 @@ def build_graph():
     g.add_edge(["qa_triage", "mfg_trace"], "cause_analysis")
     g.add_edge("cause_analysis", "qa_review")
     # Re-review loop: QA -> manufacturing (extra investigation) -> cause analysis (re-rank) -> QA, at most once
-    g.add_conditional_edges("qa_review", lambda s: "recheck" if s.get("recheck_requested") else "done",
-                            {"recheck": "mfg_investigate", "done": "mfg_improvement"})
+    # Without the loop, QA still asks manufacturing whether this is an ongoing incident before its verdict
+    g.add_conditional_edges("qa_review", lambda s: ("recheck" if s.get("recheck_requested") else
+                                                     "incident" if s.get("incident_requested") and not s.get("incident") else "done"),
+                            {"recheck": "mfg_investigate", "incident": "mfg_incident", "done": "mfg_improvement"})
+    g.add_edge("mfg_incident", "qa_review")
     g.add_edge("mfg_investigate", "cause_recheck")
     g.add_edge("cause_recheck", "qa_review")
     g.add_edge("mfg_improvement", "cs_reply")
@@ -667,7 +694,7 @@ def triage(rma_id, as_of=None):
         raise AsOfInvalid(f"{rma_id}는 {row['created_at']}부터 판정할 수 있습니다 (접수 분류 저장 시각)")
     as_of = as_of or row["created_at"]
     store = rt.store(as_of, rma_id)
-    proposal = qa.propose_triage(rt.masters, store, store.claim(rma_id))
+    proposal = qa.propose_triage(rt.masters, store, store.claim(rma_id, reclassified=False))
     return {**proposal, "as_of": as_of}
 
 

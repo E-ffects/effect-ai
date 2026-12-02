@@ -115,21 +115,24 @@ def test_evidence_spans_come_from_the_customer_text():
     """INSUFFICIENT_INFO claims store the QA-confirmed symptom's phrase; it must not show up as intake evidence."""
     conn = get_runtime().conn
     rma_id = conn.execute("""select i.rma_id from rma_item i join symptom_assessment s using(rma_item_id)
-                             where s.intake_label='INSUFFICIENT_INFO' order by i.rma_id limit 1""").fetchone()[0]
+                             where s.intake_label in ('INSUFFICIENT_INFO', 'UNCLASSIFIED') and s.reclassified_at is null
+                             order by i.rma_id limit 1""").fetchone()[0]
     out = run_analysis(rma_id)
     text = conn.execute("select raw_text from rma_claim where rma_id=?", (rma_id,)).fetchone()[0]
     assert all(s in text for s in out["result"]["classification"]["evidence_spans"])
 
 
 def test_reply_asks_the_customer_when_symptom_is_not_classified():
-    """INSUFFICIENT_INFO: the reply asks what happened and names no cause; candidates are flagged as provisional."""
+    """Symptom not confirmed (UNCLASSIFIED, no QA reclassification): the reply asks what happened and names no cause; candidates are flagged as provisional."""
     from rma_agent.agents.classifier import DEFAULT_QUESTION
     conn = get_runtime().conn
     rma_id = conn.execute("""select i.rma_id from rma_item i join symptom_assessment s using(rma_item_id)
-                             where s.intake_label='INSUFFICIENT_INFO' order by i.rma_id limit 1""").fetchone()[0]
+                             where s.intake_label in ('INSUFFICIENT_INFO', 'UNCLASSIFIED') and s.reclassified_at is null
+                             order by i.rma_id limit 1""").fetchone()[0]
     out = run_analysis(rma_id)
     reply = out["result"]["drafts"]["customer_reply"]
-    assert DEFAULT_QUESTION in reply
+    from rma_agent.agents.cs import UNCLASSIFIED_REQUEST
+    assert UNCLASSIFIED_REQUEST[:30] in reply   # UNCLASSIFIED: photo and conditions (INSUFFICIENT_INFO: DEFAULT_QUESTION)
     assert not any(c["cause_name"] in reply for c in out["result"]["cause_candidates"])
     assert "SYMPTOM_NOT_CONFIRMED" in out["warnings"]
 
@@ -176,7 +179,8 @@ def test_no_recurrence_verdict_without_a_tracked_action(example):
     ("RMA-08218", "RECURRENCE", "확산형 재발"),        # recurred outside the fixed machine
     ("RMA-07085", "PRE_ACTION_PRODUCT", "조치 전 생산품"),
     ("RMA-08927", "NOT_APPLICABLE", "신규"),           # no action on the cause yet
-    ("RMA-07936", "PENDING_CAUSE_REVIEW", None),       # symptom not confirmed
+    ("RMA-06577", "PENDING_CAUSE_REVIEW", None),       # after the action, no production evidence: cause first
+    ("RMA-08972", "NOT_APPLICABLE", None),             # symptom not confirmed: no suggestion
 ])
 def test_recurrence_suggestion_uses_the_screen_words(rma_id, status, suggestion):
     rc = run_analysis(rma_id)["result"]["recurrence_check"]
@@ -251,8 +255,9 @@ def test_re_review_loop_reranks_with_neighbouring_returns():
 
 
 def test_no_re_review_when_the_symptom_is_unknown():
-    out = run_analysis("RMA-07936")  # INSUFFICIENT_INFO intake: "same symptom" has no meaning
-    assert len(out["trace"]) == 7 and not any("substeps" in s for s in out["trace"])
+    out = run_analysis("RMA-08972")  # UNCLASSIFIED intake: "same symptom" has no meaning
+    assert len(out["trace"]) == 7 and not out["result"]["orchestration"]["loop"]["ran"]
+    assert [s["agent"] for s in out["trace"][4]["substeps"]] == ["QA", "MANUFACTURING", "QA"]  # incident question only
 
 
 def test_same_lot_returns_are_one_recurrence_event():
