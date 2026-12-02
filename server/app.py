@@ -24,7 +24,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
-from datetime import datetime
+from datetime import datetime, timezone
 
 import jwt
 from fastapi import Depends, FastAPI, Header, Query, Request
@@ -266,6 +266,30 @@ class KstFormatter(logging.Formatter):
 
 
 LOG_FORMAT = "%(asctime)s %(levelname)s [%(request_id)s] [%(name)s] %(message)s"
+
+
+class EcsJsonFormatter(logging.Formatter):
+    """One JSON object per line with the same fields as Spring's structured logs (Elastic Common Schema), so one
+    log search covers both: @timestamp, log.level, log.logger, message, request_id, service.name, error.*"""
+    LEVELS = {"WARNING": "WARN", "CRITICAL": "FATAL"}   # Spring/Logback level names
+
+    def format(self, record):
+        doc = {
+            "@timestamp": datetime.fromtimestamp(record.created, timezone.utc).isoformat(timespec="milliseconds")
+            .replace("+00:00", "Z"),
+            "log": {"level": self.LEVELS.get(record.levelname, record.levelname), "logger": record.name},
+            "process": {"pid": record.process, "thread": {"name": record.threadName}},
+            "service": {"name": "effect-ai", "version": VERSION},
+            "message": record.getMessage(),
+        }
+        request_id = REQUEST_ID.get()
+        if request_id:
+            doc["request_id"] = request_id
+        if record.exc_info:
+            doc["error"] = {"type": record.exc_info[0].__name__, "message": str(record.exc_info[1]),
+                            "stack_trace": self.formatException(record.exc_info)}
+        doc["ecs"] = {"version": "8.11"}
+        return json.dumps(doc, ensure_ascii=False, default=str)
 QUIET_LOGGERS = ("httpx", "httpcore", "openai", "langsmith")   # one INFO line per outgoing HTTP call
 
 
@@ -275,14 +299,16 @@ class _RmaHandler(logging.StreamHandler):
 
 def configure_logging():
     """Without this, uvicorn configures only its own loggers: rma_agent/server INFO lines are dropped and
-    warnings reach stderr with no time, level or module. RMA_LOG_LEVEL (default INFO) sets the level."""
+    warnings reach stderr with no time, level or module. RMA_LOG_LEVEL (default INFO) sets the level,
+    RMA_LOG_FORMAT the shape: text (default) or json (one JSON object per line, for the cluster)."""
     name = os.environ.get("RMA_LOG_LEVEL", "INFO").strip().upper()
     level = logging.getLevelName(name)
     if not isinstance(level, int):
         level, bad = logging.INFO, name
     else:
         bad = None
-    formatter = KstFormatter(LOG_FORMAT)
+    shape = os.environ.get("RMA_LOG_FORMAT", "text").strip().lower()
+    formatter = EcsJsonFormatter() if shape == "json" else KstFormatter(LOG_FORMAT)
     root = logging.getLogger()
     if not any(isinstance(h, _RmaHandler) for h in root.handlers):
         root.addHandler(_RmaHandler())
@@ -300,6 +326,8 @@ def configure_logging():
         logging.getLogger(quiet).setLevel(max(level, logging.WARNING))
     if bad:
         log.warning("RMA_LOG_LEVEL=%s is not a log level; using INFO", bad)
+    if shape not in ("text", "json"):
+        log.warning("RMA_LOG_FORMAT=%s is not text or json; using text", shape)
 
 
 # ---------- access log

@@ -303,3 +303,39 @@ def test_configure_logging_formats_app_logs_once_with_level_from_env(monkeypatch
     finally:
         monkeypatch.delenv("RMA_LOG_LEVEL", raising=False)
         root.setLevel(before)
+
+
+def test_json_log_format_has_spring_ecs_fields(monkeypatch):
+    import logging
+
+    root = logging.getLogger()
+    before = root.level
+    try:
+        monkeypatch.setenv("RMA_LOG_FORMAT", "json")
+        server.configure_logging()
+        ours = [h for h in root.handlers if isinstance(h, server._RmaHandler)][0]
+        assert isinstance(ours.formatter, server.EcsJsonFormatter)
+
+        try:
+            raise ValueError("boom")
+        except ValueError:
+            import sys
+            exc = sys.exc_info()
+        record = logging.LogRecord("rma_agent.agents.llm", logging.WARNING, __file__, 0, "LLM %s failed",
+                                   ("classify",), exc)
+        token = server.REQUEST_ID.set("spring-req-5")
+        try:
+            doc = json.loads(ours.formatter.format(record))
+        finally:
+            server.REQUEST_ID.reset(token)
+        assert doc["log"] == {"level": "WARN", "logger": "rma_agent.agents.llm"}
+        assert doc["message"] == "LLM classify failed" and doc["request_id"] == "spring-req-5"
+        assert doc["service"]["name"] == "effect-ai" and doc["@timestamp"].endswith("Z")
+        assert doc["error"]["type"] == "ValueError" and "boom" in doc["error"]["stack_trace"]
+
+        plain = json.loads(ours.formatter.format(logging.LogRecord("x", logging.INFO, __file__, 0, "한글", (), None)))
+        assert "request_id" not in plain and plain["message"] == "한글"   # outside a request, no empty id
+    finally:
+        monkeypatch.delenv("RMA_LOG_FORMAT", raising=False)
+        server.configure_logging()
+        root.setLevel(before)
