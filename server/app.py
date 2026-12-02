@@ -238,13 +238,23 @@ def create_app(secret=..., runner=None):
     async def lifespan(app):
         # Load the DB, case library and intake index before the first request (first classify was ~2.9 s cold).
         try:
-            rma_agent.refresh_cases()
+            rma_agent.refresh_cases(reason="startup")
             from rma_agent.agents.classifier import get_classifier
             get_classifier()
             from rma_agent import rag
             rag.build_in_background()   # chat retrieval index (about 3 s from the embedding cache, 30 s without)
         except Exception:  # still start; /health shows db down and calls return SERVICE_UNAVAILABLE
             log.exception("warm-up failed")
+        try:  # safety net for POST /cases/refresh: reload when the source tables changed (RMA_REFRESH_CHECK_S)
+            from rma_agent.agents import runtime
+
+            def on_change():
+                rma_agent.refresh_cases(reason="periodic check: source changed")
+                from rma_agent import rag
+                rag.build_in_background()
+            runtime.watch(on_change)
+        except Exception:
+            log.exception("periodic refresh check not started")
         try:
             from rma_agent import privacy
             privacy.warm_up()           # PII model for masking customer text (fails closed: LLM calls are skipped)
@@ -362,7 +372,8 @@ def create_app(secret=..., runner=None):
         llm = "ok" if model_name() else "off"   # off: no model or key configured, sentences use templates
         from rma_agent import rag
         from rma_agent import privacy, ranker, similar_rank
-        return {"status": "ok" if db == "ok" else "degraded", "db": db, "llm": llm, "rag": rag.status(), "rag_store": rag.store_status(),
+        from rma_agent.agents import runtime
+        return {"status": "ok" if db == "ok" else "degraded", "db": db, "llm": llm, "rag": rag.status(), "rag_store": rag.store_status(), "refresh": runtime.watch_status(),
                 "cause_ranker": ranker.status(), "similar_model": similar_rank.status(), "masking": privacy.status(),
                 "version": VERSION, "rules": RULES_VERSION}
 

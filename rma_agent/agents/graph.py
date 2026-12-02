@@ -574,10 +574,13 @@ def similar_cases(rma_id, as_of=None, limit=5):
             "items": cause_analysis.similar_case_items(rt.masters, store, claim, limit)}
 
 
-def refresh_cases():
+def refresh_cases(reason="POST /cases/refresh"):
+    """Reload cases, master tables and the process baseline; the classifier and the chat index are rebuilt next."""
     from . import classifier
+    from .runtime import mark_refreshed
     from .. import rag
     count = _runtime().refresh()
     classifier._classifier = None  # rebuilt with the newly labelled intakes on next classify()
     rag.reset()                    # chat retrieval index: rebuilt with the new cases (server: in the background)
+    mark_refreshed(reason)
     return count

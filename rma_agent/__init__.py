@@ -26,9 +26,9 @@ def similar_cases(rma_id, as_of=None, limit=5):
     return find(rma_id, as_of=as_of, limit=limit)
 
 
-def refresh_cases():
+def refresh_cases(reason="POST /cases/refresh"):
     from .agents.graph import refresh_cases as refresh
-    return refresh()
+    return refresh(reason)
 
 
 def classify(raw_text, detection_stage=None, part_no=None, customer_id=None, as_of=None):
