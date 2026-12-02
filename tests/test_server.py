@@ -215,26 +215,48 @@ def test_probes_are_split_from_the_status(client, monkeypatch):
     assert res.status_code == 503 and res.json()["db"] == "down"
 
 
-def test_health_access_log_skips_only_successful_status_checks():
+def test_request_id_is_returned_and_access_line_skips_only_successful_status_checks(caplog):
     import logging
 
-    server.create_app(secret=None)
-    access = logging.getLogger("uvicorn.access")
-    assert server._ACCESS_FILTER in access.filters
-    server.create_app(secret=None)
-    assert access.filters.count(server._ACCESS_FILTER) == 1  # not added twice
+    app = server.create_app(secret=None)
+    assert logging.getLogger("uvicorn.access").level == logging.WARNING   # replaced by the middleware's line
+    with TestClient(app) as c, caplog.at_level(logging.INFO, logger="rma_server.access"):
+        given = c.get(f"{B}/live", headers={"X-Request-ID": "spring-req-1"})
+        made = c.get(f"{B}/live")
+        bad = c.get(f"{B}/live", headers={"X-Request-ID": 'x" injected'})
+        missing = c.get(f"{B}/analyses/ana-none", headers={"X-Request-ID": "spring-req-2"})
+    assert given.headers["X-Request-ID"] == "spring-req-1"
+    assert len(made.headers["X-Request-ID"]) == 32
+    assert bad.headers["X-Request-ID"] != 'x" injected' and len(bad.headers["X-Request-ID"]) == 32
+    lines = [r.getMessage() for r in caplog.records if r.name == "rma_server.access"]
+    assert not any(f"{B}/live " in line for line in lines)              # successful probes stay out
+    assert any(line.startswith(f"GET {B}/analyses/ana-none 404 ") and line.endswith("ms") for line in lines)
+    assert missing.headers["X-Request-ID"] == "spring-req-2"
 
-    def kept(path, status):
-        record = logging.LogRecord("uvicorn.access", logging.INFO, __file__, 0, '%s - "%s %s HTTP/%s" %d',
-                                   ("10.0.0.1:1234", "GET", path, "1.1", status), None)
-        return server._ACCESS_FILTER.filter(record)
 
-    for path in ("/ai/v1/live", "/ai/v1/ready", "/ai/v1/status", "/ai/v1/health", "/ai/v1/health?x=1"):
-        assert not kept(path, 200)
-    assert kept("/ai/v1/ready", 503)                 # failures stay visible
-    assert kept("/ai/v1/analyses/ana-1", 200)        # other routes stay visible
-    assert kept("/ai/v1/healthz", 200)
+def test_logs_inside_a_request_carry_its_request_id():
+    import logging
 
+    seen = []
+    app = server.create_app(secret=None)
+
+    @app.get(f"{B}/test-log")
+    def test_log():
+        seen.append(server.REQUEST_ID.get())
+        return {}
+
+    with TestClient(app) as c:
+        c.get(f"{B}/test-log", headers={"X-Request-ID": "spring-req-3"})
+    assert seen == ["spring-req-3"]
+    assert server.REQUEST_ID.get() == ""                                # reset after the request
+
+    record = logging.LogRecord("rma_agent.rag", logging.INFO, __file__, 0, "RAG index ready", (), None)
+    token = server.REQUEST_ID.set("spring-req-4")
+    try:
+        assert server.KstFormatter(server.LOG_FORMAT).format(record).endswith(
+            " INFO [spring-req-4] [rma_agent.rag] RAG index ready")
+    finally:
+        server.REQUEST_ID.reset(token)
 
 def test_configure_logging_formats_app_logs_once_with_level_from_env(monkeypatch):
     import logging
@@ -253,13 +275,12 @@ def test_configure_logging_formats_app_logs_once_with_level_from_env(monkeypatch
         record = logging.LogRecord("rma_agent.agents.llm", logging.WARNING, __file__, 0, "LLM %s failed: %s",
                                    ("classify", "timeout"), None)
         line = ours[0].formatter.format(record)
-        assert line.endswith(" WARNING [rma_agent.agents.llm] LLM classify failed: timeout")
+        assert line.endswith(" WARNING [] [rma_agent.agents.llm] LLM classify failed: timeout")
         assert line[:29].endswith("+09:00") and line[10] == "T"   # 2026-12-02T18:58:35.918+09:00
 
-        access = logging.LogRecord("uvicorn.access", logging.INFO, __file__, 0, '%s - "%s %s HTTP/%s" %d',
-                                   ("10.0.0.1:1234", "POST", "/ai/v1/analyses", "1.1", 202), None)
-        assert ours[0].formatter.format(access).endswith(
-            ' INFO [uvicorn.access] 10.0.0.1:1234 - "POST /ai/v1/analyses HTTP/1.1" 202')
+        access = logging.LogRecord("rma_server.access", logging.INFO, __file__, 0, "%s %s %d %dms",
+                                   ("POST", "/ai/v1/analyses", 202, 35), None)
+        assert ours[0].formatter.format(access).endswith(" INFO [] [rma_server.access] POST /ai/v1/analyses 202 35ms")
 
         monkeypatch.setenv("RMA_LOG_LEVEL", "loud")
         server.configure_logging()
