@@ -76,6 +76,10 @@ def _step_evidence(step, process_name):
 # on 2026-10~: cause@1 78.2% -> 83.3% (results/20261127_qa_recheck_v6.md).
 RECHECK_NEIGHBOR = 0.5      # x (same-symptom returns on neighbouring lots of this candidate / most among candidates)
 RECHECK_PRODUCTION = 0.1    # QA found this lot's own production record for the candidate
+# The manufacturing agent counts neighbouring returns only for an ongoing incident: one other return is not one.
+# 2026-09~12 (cause-lr-2026-09-01, not trained on): cause@1 89.4% -> 89.9%, new incidents 67.7% -> 69.8%
+# (results/20261201_recheck_v2_v6.md).
+RECHECK_MIN_NEIGHBORS = 2
 
 
 def recheck(candidates, neighbors, checks):
@@ -87,6 +91,7 @@ def recheck(candidates, neighbors, checks):
     if len(candidates) < 2:
         return False
     before = [c["cause_code"] for c in candidates]
+    neighbors = {k: v for k, v in neighbors.items() if v.get("count", 0) >= RECHECK_MIN_NEIGHBORS}
     most = max((neighbors.get(c["cause_code"], {}).get("count", 0) for c in candidates), default=0) or 1
     production = {k["cause_code"]: any(s.startswith("생산 기록") for s in k["satisfied"]) for k in checks}
     for c in candidates:
@@ -105,6 +110,38 @@ def recheck(candidates, neighbors, checks):
         c["rank"] = rank
         c.pop("_recheck", None)
     return [c["cause_code"] for c in candidates] != before
+
+
+# Hypothesis comparison (the cause agent's own judgment): rank 1 against rank 2
+CLOSE_MARGIN = 0.10   # 2026-09~12 through the graph: margin < 0.10 -> rank 1 right 57.6%, answer in the top 2 83.0%
+                      # (335 of 3,104); otherwise rank 1 right 94.3% (results/20261202_agent_roles_v6.md)
+EVIDENCE_NAMES = {"SIMILAR_CASE": "유사 사례", "PROCESS_SIGNAL": "공정 신호", "EQUIPMENT_EVENT": "설비 이벤트",
+                  "INSPECTION": "검사 기록", "MATERIAL": "자재 기록", "SUPPLIER": "공급사 이력",
+                  "NEIGHBOR_RETURNS": "인접 Lot 반품", "PRIOR_QA_DECISION": "선행 QA 판정"}
+
+
+def compare(masters, candidates):
+    """Rank 1 against rank 2: score margin, evidence only one of them has, and what would tell them apart (each cause's
+    required evidence from the cause master). None with fewer than two candidates."""
+    if len(candidates) < 2:
+        return None
+    a, b = candidates[0], candidates[1]
+    ta, tb = ({e["type"] for e in c["evidence"]} for c in (a, b))
+    margin = round(a["score"] - b["score"], 2)
+    close = margin < CLOSE_MARGIN
+    only_a = [EVIDENCE_NAMES.get(t, t) for t in sorted(ta - tb)]
+    only_b = [EVIDENCE_NAMES.get(t, t) for t in sorted(tb - ta)]
+    if "PRIOR_QA_DECISION" in ta and margin < 0:
+        why = f"점수는 {josa(b['cause_name'], '이')} 높지만 같은 생산 범위의 QA 판정이 있어 {josa(a['cause_name'], '을')} 먼저 봅니다."
+    elif only_a:
+        why = f"{a['cause_name']}에만 {', '.join(only_a)} 근거가 있습니다."
+    else:
+        why = f"근거 종류는 같고, 과거 사례 비중과 최근 사례에서 {josa(a['cause_name'], '이')} 앞섭니다."
+    need = lambda c: masters["causes"].get(c["cause_code"], {}).get("required_evidence")
+    return {"top": a["cause_code"], "runner_up": b["cause_code"], "margin": margin, "close_call": close,
+            "only_top": only_a, "only_runner_up": only_b, "why_top": why,
+            "tell_apart": [{"cause_code": c["cause_code"], "cause_name": c["cause_name"], "check": need(c)}
+                           for c in (a, b) if need(c)]}
 
 
 EXISTING_ISSUE = "기존 불량 추가 반품"

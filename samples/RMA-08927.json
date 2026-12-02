@@ -20,9 +20,9 @@
   "major_name": "전기적 불량",
   "minor_code": "ELEC02",
   "minor_name": "쇼트",
-  "confidence": 0.99,
+  "confidence": 0.98,
   "evidence_spans": [
-   "ICT·기능검사에서 숏트 불량이 발생했습니다."
+   "ICT·기능검사에서 숏트 불량이 발생했습니다"
   ],
   "severity": 8,
   "characteristic_symbol": null,
@@ -31,10 +31,15 @@
     "minor_code": "INSUFFICIENT_INFO",
     "minor_name": "정보 부족",
     "confidence": 0.01
+   },
+   {
+    "minor_code": "ELEC04",
+    "minor_name": "임피던스 규격 이탈",
+    "confidence": 0.01
    }
   ],
   "follow_up_questions": [],
-  "elapsed_ms": 2562,
+  "elapsed_ms": 2859,
   "model_version": "cs-classifier-0.1+llm",
   "warnings": []
  },
@@ -119,7 +124,16 @@
       "requirement": "반송품 E-Test 재검 + 해당 패널 E-Test 이력(재검·판정 변경 로그). 고객 측 측정값은 시료 출처·측정 조건이 확인된 경우에만 근거로 사용한다."
      }
     ],
-    "review_note": "1순위 외층 에칭 잔동은 같은 원인 확정 사례와 생산 기록 근거, 비교 시료 시험 1건이 있어 유력하나, 출처 확인된 반송품 시험 결과가 없어 확정 근거는 아직 부족합니다. 2순위 공정 이물 혼입도 같은 원인 확정 사례와 설비 고장 기록이 있으나 반송품 시험 결과가 필요하며, 3순위는 생산 기록 근거가 없어 더 약합니다. 차량 고객 및 심각도 8 이상으로 사람 승인이 필요하므로 승인 요청드립니다."
+    "review_note": "QA 판정은 선행 QA 판정 따라 확정 검토이며, 다음 확인은 출처 확인된 반송품 시험부터 진행하시고 그 결과를 기준으로 INV-26-0021 조사 편입 여부를 판단하시면 됩니다. 1순위인 외층 에칭 잔동은 같은 원인 확정 사례와 생산 기록, 비교 시료 시험 1건까지는 갖췄지만 출처 확인된 반송품 시험 결과가 없어 확정 전 보강이 필요합니다. 2순위 공정 이물 혼입은 생산 기록 근거가 있으나 반송품 시험이 대기 중이고, 3순위 E-Test 재검 판정 오처리는 생산 기록 근거가 부족하여 우선순위 비교상 근거가 더 약합니다. 사람 승인이 필요하므로 차량 고객 및 심각도 8 이상 사유로 승인 요청이 필요합니다.",
+    "verdict": {
+     "status": "PRIOR_DECISION",
+     "label": "선행 QA 판정 따라 확정 검토",
+     "reason": "같은 생산 범위의 RMA-08668에 QA가 같은 원인을 판정했습니다",
+     "next_checks": [
+      "INV-26-0021 조사에 편입 검토",
+      "출처 확인된 반송품 시험"
+     ]
+    }
    },
    "trace_summary": {
     "lot_id": "LT-01603",
@@ -135,7 +149,7 @@
      "process_name": "외층 에칭",
      "equipment_id": "OLE-02",
      "score": 0.77,
-     "explanation": "이 후보가 1순위인 이유는 같은 제품의 최근 사례인 RMA-08668에서 외층 에칭 잔동이 확정되었고, 과거 쇼트 반품 228건 중 39건도 같은 원인이었기 때문입니다. 이 Lot에서도 외층 에칭·OLE-02 스프레이 압력이 직전 90일 대비 -4.0σ로 낮았고, OLE-02 노즐 7개 막힘이 확인·교체되어 공정 신호와 설비 이벤트가 함께 맞습니다. 다만 이 Lot의 직접 불량 재현 기록은 없어서 확정이라기보다 가장 유력한 후보입니다.",
+     "explanation": "이 후보가 1순위인 이유는 같은 제품의 최근 사례인 RMA-08668에서 외층 에칭 잔동이 확정되었고, 같은 Lot의 RMA-08668에 대해 QA도 같은 원인을 확정했기 때문입니다. 과거 쇼트 반품 228건 중 39건이 외층 에칭 잔동이었고, OLE-02의 스프레이 압력은 직전 90일 대비 -4.0σ로 낮았으며 스프레이 노즐 7개 막힘도 확인·교체되어 공정 신호와 설비 이벤트가 함께 맞습니다. 다만 이 Lot 전체 공정 기록에서 다른 이상은 확인된 기록이 없습니다.",
      "evidence": [
       {
        "type": "SIMILAR_CASE",
@@ -166,18 +180,18 @@
        "occurred_at": "2026-10-31T15:40:24+09:00"
       },
       {
+       "type": "PRIOR_QA_DECISION",
+       "summary": "같은 Lot의 RMA-08668에 QA가 같은 원인을 확정함 (조사 INV-26-0021)",
+       "ref_table": "claim_cause",
+       "ref_id": "RMA-08668",
+       "occurred_at": "2026-11-19T22:36:39+09:00"
+      },
+      {
        "type": "NEIGHBOR_RETURNS",
        "summary": "OLE-02 ±2일 인접 Lot에서 같은 증상 반품 15건 (최근 RMA-08895, RMA-08870, RMA-08841)",
        "ref_table": "rma_claim",
        "ref_id": "RMA-08895",
        "occurred_at": null
-      },
-      {
-       "type": "PRIOR_QA_DECISION",
-       "summary": "같은 Lot 생산 범위의 RMA-08668에 QA가 같은 원인을 확정함 (조사 INV-26-0021)",
-       "ref_table": "claim_cause",
-       "ref_id": "RMA-08668",
-       "occurred_at": "2026-11-19T22:36:39+09:00"
       }
      ],
      "other_equipment": [],
@@ -193,7 +207,7 @@
      "process_name": "PSR(솔더레지스트) 인쇄·경화",
      "equipment_id": "SMR-02",
      "score": 0.44,
-     "explanation": "이 후보가 2순위인 이유는 같은 제품의 과거 사례 RMA-04667에서 공정 이물 혼입이 추정되었고, 과거 쇼트 반품 228건 중 63건으로 비중도 적지 않기 때문입니다. 또한 SMR-02에서 경화로 3존 히터 단선이 있었고, ±2일 인접 Lot에서도 같은 증상 반품 6건이 있어 설비·주변 Lot 신호는 있습니다. 다만 이 Lot의 PSR(솔더레지스트) 인쇄·경화 기록에서 직접적인 이상은 확인된 기록이 없어, 외층 에칭 잔동보다 근거가 약합니다.",
+     "explanation": "이 후보가 2순위인 이유는 과거 쇼트 반품 228건 중 63건이 공정 이물 혼입으로, 빈도 자체는 높은 편이기 때문입니다. 같은 제품의 RMA-04667에서도 공정 이물 혼입이 추정되었고, SMR-02에는 경화로 3존 히터 단선과 같은 설비 고장이 있었습니다. 다만 이번 Lot에서 직접적인 이물 신호나 추가 이상 기록은 확인된 기록이 없습니다.",
      "evidence": [
       {
        "type": "SIMILAR_CASE",
@@ -237,7 +251,7 @@
      "process_name": "전기검사(E-Test)",
      "equipment_id": null,
      "score": 0.3,
-     "explanation": "이 후보가 3순위인 이유는 같은 제품의 최근 사례 RMA-06914에서 E-Test 재검 판정 오처리가 추정되었고, 과거 쇼트 반품 228건 중 103건으로 건수는 가장 많기 때문입니다. 다만 제공된 내용에는 이 Lot의 전기검사(E-Test) 공정 신호나 설비 이벤트가 없고, 장비도 특정 불가로 되어 있어 직접 근거가 약합니다. 그래서 과거 반복성은 높지만, 이 Lot에 대한 현장 연계성은 앞선 후보들보다 낮습니다.",
+     "explanation": "이 후보가 3순위인 이유는 같은 제품의 RMA-06914에서 E-Test 재검 판정 오처리가 추정되었고, 과거 쇼트 반품 228건 중 103건으로 비중이 가장 크기 때문입니다. 다만 이번 Lot에는 전기검사 이상이나 관련 설비 이벤트가 제시되지 않았고, 장비도 특정 불가로 되어 있어 직접 근거는 약합니다. 그래서 가능성은 있으나 앞선 공정·설비 근거가 있는 후보들보다 순위를 낮게 보는 것이 타당합니다.",
      "evidence": [
       {
        "type": "SIMILAR_CASE",
@@ -1831,13 +1845,63 @@
      "corrective_actions": []
     }
    ],
+   "analysis_plan": {
+    "route": "EXISTING_LOT",
+    "label": "기존 판정 확인 경로",
+    "reason": "같은 Lot에 QA 원인 판정 19건 (RMA-08668)",
+    "lot_decisions": [
+     {
+      "rma_id": "RMA-08556",
+      "cause_code": "OL_ETCH_RESIDUE"
+     },
+     {
+      "rma_id": "RMA-08598",
+      "cause_code": "OL_ETCH_RESIDUE"
+     },
+     {
+      "rma_id": "RMA-08668",
+      "cause_code": "OL_ETCH_RESIDUE"
+     }
+    ]
+   },
+   "incident": {
+    "status": "ONGOING",
+    "basis": "같은 Lot에서 QA가 이미 외층 에칭 잔동으로 판정한 반품(RMA-08668)이 있습니다",
+    "neighbor_returns": 15,
+    "where": "OLE-02 ±2일",
+    "containment": "같은 설비·자재를 공유한 Lot의 재고 출하 보류와 선별을 검토합니다"
+   },
+   "cause_comparison": {
+    "top": "OL_ETCH_RESIDUE",
+    "runner_up": "FOREIGN_MATERIAL",
+    "margin": 0.33,
+    "close_call": false,
+    "only_top": [
+     "선행 QA 판정",
+     "공정 신호"
+    ],
+    "only_runner_up": [],
+    "why_top": "외층 에칭 잔동에만 선행 QA 판정, 공정 신호 근거가 있습니다.",
+    "tell_apart": [
+     {
+      "cause_code": "OL_ETCH_RESIDUE",
+      "cause_name": "외층 에칭 잔동",
+      "check": "반송품 E-Test 재검·현미경 + 에칭 설비 노즐 점검 기록"
+     },
+     {
+      "cause_code": "FOREIGN_MATERIAL",
+      "cause_name": "공정 이물 혼입",
+      "check": "반송품 현미경·성분 분석"
+     }
+    ]
+   },
    "drafts": {
-    "customer_reply": "A01 품질 담당자님, PCB-ECU6-A1 Lot LT-01603의 쇼트 불량 접수 확인했습니다. 현재 제조 공정 쪽 요인을 중심으로 원인을 확인 중입니다. 회송해 주시는 시료로 분석을 진행하며, 동일 Lot 재고는 출하 보류 후 선별 검토하겠습니다. 확인 결과는 정리되는 대로 다시 회신드리겠습니다.",
+    "customer_reply": "A01 품질 담당자님, PCB-ECU6-A1 Lot LT-01603의 쇼트 불량 통보를 확인했습니다. 회송해 주시는 시료로 제조 공정 쪽 요인을 중심으로 원인을 확인 중이며 대책을 준비하고 있습니다. 동일 Lot 재고는 출하 보류 후 선별 여부를 검토하겠습니다. 분석 결과는 확인되는 대로 회신드리겠습니다.",
     "improvement": {
      "process": [
       {
        "cause_code": "OL_ETCH_RESIDUE",
-       "action": "OLE-02 외층 에칭에서 스프레이 노즐 막힘 점검 주기를 주간에서 일간으로 단축하고, 스프레이 압력 모니터링을 강화해 외층 에칭 잔동 재발을 줄이시기 바랍니다. 특히 스프레이 노즐 7개 막힘이 확인·교체된 점과 인접 Lot에서 같은 증상이 반복된 점을 고려해 OLE-02 중심으로 관리하시는 것이 적절합니다.",
+       "action": "외층 에칭 잔동이 1순위 원인으로 확인되어 있습니다. OLE-02는 스프레이 노즐 7개 막힘이 확인된 이력이 있으므로, 스프레이 노즐 막힘 점검 주기를 주간에서 일간으로 단축하고 압력 모니터링을 강화해 같은 Lot과 인접 Lot에서 반복된 외층 에칭 잔동을 줄이도록 하겠습니다.",
        "standard_action": "스프레이 노즐 막힘 점검 주기 단축(주→일) 및 압력 모니터링",
        "owner_dept": "공정기술팀"
       }
@@ -1845,7 +1909,7 @@
      "inspection": [
       {
        "escape_code": "ESC_ET_FIXTURE",
-       "action": "ET-02는 픽스처 핀 수명 관리 기준을 적용하고, 일일 골든 보드 검증을 지속하시는 방향이 적절합니다. 픽스처 핀 38개 마모가 확인된 점을 반영해 ET-02의 접촉 상태 이상을 조기에 잡는 검사 기준으로 운용하시면 됩니다.",
+       "action": "E-Test 픽스처 접촉 불량이 유출 원인 후보입니다. ET-02는 픽스처 핀 38개 마모가 확인되었으므로, 픽스처 핀 수명 관리를 적용하고 일일 골든 보드 검증으로 접촉 불량 검출 상태를 점검하도록 하겠습니다.",
        "standard_action": "픽스처 핀 수명 관리 및 일일 골든 보드 검증"
       }
      ]
@@ -1859,20 +1923,42 @@
      "expected_days": 6,
      "expected_days_basis": "과거 선별 지원·대금 공제 전체 처리 결정→실행 1658건의 중앙값",
      "alternatives": []
-    }
+    },
+    "reply_mode": "CAUSE_AREA"
    }
   },
   "trace": [
    {
     "step": 1,
     "agent": "ORCHESTRATOR",
-    "action": "as_of 고정, CS 분류 결과(ELEC02) 수신",
+    "action": "as_of 고정, CS 분류 결과(ELEC02) 수신 → 기존 판정 확인 경로 (같은 Lot에 QA 원인 판정 19건 (RMA-08668))",
     "tools": [
      "claim",
-     "intake"
+     "intake",
+     "applied_causes"
     ],
     "llm_used": false,
-    "elapsed_ms": 3
+    "elapsed_ms": 4,
+    "messages": [
+     {
+      "from": "ORCHESTRATOR",
+      "to": "QA",
+      "type": "REQUEST",
+      "content": "분석 수준(심각도·특별특성) 판정 요청"
+     },
+     {
+      "from": "ORCHESTRATOR",
+      "to": "MANUFACTURING",
+      "type": "REQUEST",
+      "content": "Lot LT-01603 공정·검사·자재 추적 요청"
+     },
+     {
+      "from": "ORCHESTRATOR",
+      "to": "CAUSE_ANALYSIS",
+      "type": "REQUEST",
+      "content": "같은 Lot의 QA 판정(OL_ETCH_RESIDUE)을 먼저 대조"
+     }
+    ]
    },
    {
     "step": 2,
@@ -1882,7 +1968,15 @@
      "triage_rules"
     ],
     "llm_used": false,
-    "elapsed_ms": 1
+    "elapsed_ms": 1,
+    "messages": [
+     {
+      "from": "QA",
+      "to": "ORCHESTRATOR",
+      "type": "REPORT",
+      "content": "분석 수준 L3, 사람 승인 필요"
+     }
+    ]
    },
    {
     "step": 3,
@@ -1896,12 +1990,20 @@
      "material_usage"
     ],
     "llm_used": false,
-    "elapsed_ms": 8
+    "elapsed_ms": 4,
+    "messages": [
+     {
+      "from": "MANUFACTURING",
+      "to": "CAUSE_ANALYSIS",
+      "type": "REPORT",
+      "content": "이상 신호 공정: 전해 동도금, 외층 에칭, PSR(솔더레지스트) 인쇄·경화, 표면처리, 전기검사(E-Test)"
+     }
+    ]
    },
    {
     "step": 4,
     "agent": "CAUSE_ANALYSIS",
-    "action": "이전 사례 228건으로 원인 후보 순위: OL_ETCH_RESIDUE, ET_RETEST_MISJUDGE, FOREIGN_MATERIAL, 같은 Lot 생산 범위에 QA 판정 RMA-08668(OL_ETCH_RESIDUE) 있음",
+    "action": "이전 사례 228건으로 원인 후보 순위: OL_ETCH_RESIDUE, ET_RETEST_MISJUDGE, FOREIGN_MATERIAL, 같은 Lot에 QA 판정 RMA-08668(OL_ETCH_RESIDUE) 있음, 1·2순위 차 0.15",
     "tools": [
      "past_cases",
      "similar_cases",
@@ -1909,19 +2011,59 @@
      "applied_causes"
     ],
     "llm_used": true,
-    "elapsed_ms": 2550
+    "elapsed_ms": 2889,
+    "messages": [
+     {
+      "from": "CAUSE_ANALYSIS",
+      "to": "QA",
+      "type": "REPORT",
+      "content": "1순위 외층 에칭 잔동: 외층 에칭 잔동에만 설비 이벤트, 선행 QA 판정, 공정 신호 근거가 있습니다."
+     }
+    ]
    },
    {
     "step": 5,
     "agent": "QA",
-    "action": "후보별 근거 검토 → 제조 추가 조사 → 원인 재정렬 (1순위 유지) → 재검토, 사람 승인 요청 (L3), 재발 판정 NOT_APPLICABLE",
+    "action": "후보별 근거 검토 → 제조 추가 조사 → 원인 재정렬 (1순위 유지) → 재검토, 판정: 선행 QA 판정 따라 확정 검토, 사람 승인 요청 (L3), 재발 판정 NOT_APPLICABLE",
     "tools": [
      "causal_requirements",
      "item_lab_tests",
      "recurrence_check"
     ],
     "llm_used": true,
-    "elapsed_ms": 4010,
+    "elapsed_ms": 3913,
+    "messages": [
+     {
+      "from": "QA",
+      "to": "MANUFACTURING",
+      "type": "REQUEST",
+      "content": "1순위 외층 에칭 잔동 근거 부족(출처 확인된 반송품 시험): 후보별 공유 설비·자재 인접 Lot의 같은 증상 반품과 진행 중 사건 여부 조사"
+     },
+     {
+      "from": "MANUFACTURING",
+      "to": "CAUSE_ANALYSIS",
+      "type": "REPORT",
+      "content": "진행 중 사건: 같은 Lot에서 QA가 이미 외층 에칭 잔동으로 판정한 반품(RMA-08668)이 있습니다"
+     },
+     {
+      "from": "CAUSE_ANALYSIS",
+      "to": "QA",
+      "type": "REPORT",
+      "content": "재정렬: 1순위 유지, 외층 에칭 잔동에만 선행 QA 판정, 공정 신호 근거가 있습니다."
+     },
+     {
+      "from": "QA",
+      "to": "CS",
+      "type": "DECISION",
+      "content": "선행 QA 판정 따라 확정 검토: 같은 생산 범위의 RMA-08668에 QA가 같은 원인을 판정했습니다"
+     },
+     {
+      "from": "QA",
+      "to": "MANUFACTURING",
+      "type": "DECISION",
+      "content": "다음 확인: INV-26-0021 조사에 편입 검토, 출처 확인된 반송품 시험"
+     }
+    ],
     "substeps": [
      {
       "step": 1,
@@ -1932,19 +2074,35 @@
        "item_lab_tests"
       ],
       "llm_used": false,
-      "elapsed_ms": 1
+      "elapsed_ms": 1,
+      "messages": [
+       {
+        "from": "QA",
+        "to": "MANUFACTURING",
+        "type": "REQUEST",
+        "content": "1순위 외층 에칭 잔동 근거 부족(출처 확인된 반송품 시험): 후보별 공유 설비·자재 인접 Lot의 같은 증상 반품과 진행 중 사건 여부 조사"
+       }
+      ]
      },
      {
       "step": 2,
       "agent": "MANUFACTURING",
-      "action": "QA 요청 추가 조사: 후보별 공유 설비·자재 인접 Lot의 같은 증상 반품 (외층 에칭 잔동 15건, E-Test 재검 판정 오처리 0건, 공정 이물 혼입 6건)",
+      "action": "QA 요청 추가 조사: 후보별 공유 설비·자재 인접 Lot의 같은 증상 반품 (외층 에칭 잔동 15건, E-Test 재검 판정 오처리 0건, 공정 이물 혼입 6건) → 진행 중 사건",
       "tools": [
        "equipment_runs",
        "material_lot_users",
        "lot_returns"
       ],
       "llm_used": false,
-      "elapsed_ms": 14
+      "elapsed_ms": 10,
+      "messages": [
+       {
+        "from": "MANUFACTURING",
+        "to": "CAUSE_ANALYSIS",
+        "type": "REPORT",
+        "content": "진행 중 사건: 같은 Lot에서 QA가 이미 외층 에칭 잔동으로 판정한 반품(RMA-08668)이 있습니다"
+       }
+      ]
      },
      {
       "step": 3,
@@ -1955,26 +2113,48 @@
        "causal_requirements"
       ],
       "llm_used": true,
-      "elapsed_ms": 2346
+      "elapsed_ms": 2366,
+      "messages": [
+       {
+        "from": "CAUSE_ANALYSIS",
+        "to": "QA",
+        "type": "REPORT",
+        "content": "재정렬: 1순위 유지, 외층 에칭 잔동에만 선행 QA 판정, 공정 신호 근거가 있습니다."
+       }
+      ]
      },
      {
       "step": 4,
       "agent": "QA",
-      "action": "재검토 결과 후보별 근거 검토, 사람 승인 요청 (L3), 재발 판정 NOT_APPLICABLE",
+      "action": "재검토 결과 후보별 근거 검토, 판정: 선행 QA 판정 따라 확정 검토, 사람 승인 요청 (L3), 재발 판정 NOT_APPLICABLE",
       "tools": [
        "causal_requirements",
        "item_lab_tests",
        "recurrence_check"
       ],
       "llm_used": true,
-      "elapsed_ms": 1649
+      "elapsed_ms": 1536,
+      "messages": [
+       {
+        "from": "QA",
+        "to": "CS",
+        "type": "DECISION",
+        "content": "선행 QA 판정 따라 확정 검토: 같은 생산 범위의 RMA-08668에 QA가 같은 원인을 판정했습니다"
+       },
+       {
+        "from": "QA",
+        "to": "MANUFACTURING",
+        "type": "DECISION",
+        "content": "다음 확인: INV-26-0021 조사에 편입 검토, 출처 확인된 반송품 시험"
+       }
+      ]
      }
     ]
    },
    {
     "step": 6,
     "agent": "MANUFACTURING",
-    "action": "공정·검사 개선안 초안 (OL_ETCH_RESIDUE, ESC_ET_FIXTURE), 공통점 있는 다른 Lot 62개",
+    "action": "공정·검사 개선안 초안 (OL_ETCH_RESIDUE, ESC_ET_FIXTURE), 공통점 있는 다른 Lot 62개, 격리: 같은 설비·자재를 공유한 Lot의 재고 출하 보류와 선별을 검토합니다",
     "tools": [
      "escape_assessment",
      "detection_rate",
@@ -1982,28 +2162,51 @@
      "candidate_lots"
     ],
     "llm_used": true,
-    "elapsed_ms": 2478
+    "elapsed_ms": 1503,
+    "messages": [
+     {
+      "from": "MANUFACTURING",
+      "to": "CS",
+      "type": "REPORT",
+      "content": "격리 조치: 같은 설비·자재를 공유한 Lot의 재고 출하 보류와 선별을 검토합니다"
+     }
+    ]
    },
    {
     "step": 7,
     "agent": "CS",
-    "action": "QA 검토 결과로 고객 회신 초안 작성, 처리방안 제안 선별 지원·대금 공제",
+    "action": "QA 판정(선행 QA 판정 따라 확정 검토)에 맞춰 회신 초안 작성: 원인 범주와 대책 준비 안내, 처리방안 제안 선별 지원·대금 공제",
     "tools": [
      "reply_template",
-     "service_actions"
+     "service_actions",
+     "recent_same_symptom"
     ],
     "llm_used": true,
-    "elapsed_ms": 1185
+    "elapsed_ms": 1272,
+    "messages": [
+     {
+      "from": "CS",
+      "to": "ORCHESTRATOR",
+      "type": "REPORT",
+      "content": "회신 방향: 원인 범주와 대책 준비 안내 (QA 판정 선행 QA 판정 따라 확정 검토)"
+     },
+     {
+      "from": "CS",
+      "to": "QA",
+      "type": "REPORT",
+      "content": "이 고객 최근 90일 같은 증상 반품 68건: 우선 대응 검토"
+     }
+    ]
    }
   ],
   "warnings": [],
   "langsmith_run_id": null,
   "model_versions": {
    "llm": "openai:gpt-5.4-mini",
-   "prompt": "agents-0.4",
+   "prompt": "agents-0.5",
    "rules": "pcb-v6",
    "cause_ranker": null
   },
-  "elapsed_ms": 10239
+  "elapsed_ms": 9592
  }
 }

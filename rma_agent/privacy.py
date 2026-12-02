@@ -305,6 +305,14 @@ def _replace(text, spans):
 _cache, _cache_lock = {}, threading.Lock()
 
 
+def reset_domain_terms():
+    """Read the master words again (after a refresh that reloaded the master tables)."""
+    global _terms
+    with _terms_lock:
+        _terms = None
+    clear_cache()
+
+
 def clear_cache():
     with _cache_lock:
         _cache.clear()

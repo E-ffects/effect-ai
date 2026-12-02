@@ -126,6 +126,58 @@ def review(masters, store, claim, candidates, triage_result):
             "candidate_checks": checks, "review_note": review_note(candidates, checks, triage_result)}
 
 
+NO_DEFECT = "NO_DEFECT_FOUND"
+VERDICTS = {
+    "REQUERY": "고객 재질의 먼저", "NO_CANDIDATE": "QA 직접 조사", "PRIOR_DECISION": "선행 QA 판정 따라 확정 검토",
+    "CONFIRMABLE": "확정 가능", "POSSIBLE_NO_DEFECT": "재현 불가 가능성", "CLOSE_CALL": "1·2순위 박빙, 확정 보류",
+    "AWAIT_EVIDENCE": "근거 대기, 1순위 유력",
+}
+
+
+def verdict(candidates, checks, classification_result, incident, issue, comparison):
+    """The QA agent's own judgment on what to do with this analysis (rules; the order below is the priority).
+
+    REQUERY           intake symptom unknown: ask the customer before any cause
+    NO_CANDIDATE      no confirmed case of this symptom: QA investigates directly
+    PRIOR_DECISION    QA already decided the leading cause in this production scope (existing_issue)
+    CONFIRMABLE       the leading cause has every evidence its rule requires
+    POSSIBLE_NO_DEFECT  "no defect found" is in the top 3, the leading cause has no production record of this lot and
+                      the incident is not ongoing: 2026-09~12, 37.3% of these were no-defect-found (5.7% overall),
+                      79 of the 177 no-defect-found returns (results/20261202_agent_roles_v6.md)
+    CLOSE_CALL        rank 1 and 2 within cause_analysis.CLOSE_MARGIN: rank 1 right 57.7%, answer in the top 2 79.6%
+    AWAIT_EVIDENCE    otherwise: rank 1 is likely (85.6% right), lab results still missing
+    Returns {status, label, reason, next_checks}."""
+    from .cause_analysis import CLOSE_MARGIN
+    from .classifier import NOT_CLASSIFIED
+    top = candidates[0] if candidates else None
+    check = checks[0] if checks else None
+    missing = [m.split(" (")[0] for m in (check["missing"] if check else [])]
+    if classification_result.get("minor_code") in NOT_CLASSIFIED:
+        status, reason, nxt = "REQUERY", "접수 증상이 정보 부족·분류 불가라 원인을 좁힐 수 없습니다", ["고객 재질의 회신 확인"]
+    elif not top:
+        status, reason, nxt = "NO_CANDIDATE", "같은 증상의 확정 사례가 없어 원인 후보가 없습니다", ["반송품 시험", "공정 이력 직접 조사"]
+    elif issue and issue["cause_code"] == top["cause_code"]:
+        status = "PRIOR_DECISION"
+        reason = f"같은 생산 범위의 {issue['base_rma_id']}에 QA가 같은 원인을 판정했습니다"
+        nxt = [f"{issue['investigation_id']} 조사에 편입 검토"] + missing
+    elif check["evidence_status"] == "SUFFICIENT":
+        status, reason, nxt = "CONFIRMABLE", "1순위에 필요한 근거가 모두 있습니다", ["QA 확정"]
+    elif (any(c["cause_code"] == NO_DEFECT for c in candidates[:3]) and incident.get("status") != "ONGOING"
+          and not any(s.startswith("생산 기록") for s in check["satisfied"])):
+        status = "POSSIBLE_NO_DEFECT"
+        reason = "재현 불가가 후보에 있고, 1순위에 이 Lot의 생산 기록 근거가 없으며, 진행 중인 사건도 아닙니다"
+        nxt = ["반송품 재현 시험 먼저 (불량 재현 여부)", "고객 사용·실장 조건 확인"]
+    elif comparison and comparison["margin"] < CLOSE_MARGIN:
+        status = "CLOSE_CALL"
+        reason = (f"1순위와 2순위 점수 차가 {comparison['margin']:.2f}로 작아 하나로 정하기 어렵습니다")
+        nxt = [f"{josa(t['cause_name'], '이')}면: {t['check']}" for t in comparison["tell_apart"]]
+    else:
+        status = "AWAIT_EVIDENCE"
+        reason = "1순위가 유력하지만 확정에 필요한 근거가 남았습니다"
+        nxt = missing or ["QA 확인"]
+    return {"status": status, "label": VERDICTS[status], "reason": reason, "next_checks": nxt}
+
+
 def review_note(candidates, checks, triage_result):
     if not candidates:
         return "같은 접수 소분류의 확정 사례가 없어 원인 후보를 제시하지 못했습니다. QA가 직접 조사합니다."
@@ -149,6 +201,7 @@ class _ReviewNote(BaseModel):
 
 
 REVIEW = """QA 검토 의견을 2~3문장으로 써라.
+- 첫 문장은 'QA 판정'(판정과 이유)으로 시작하고, '다음 확인'에 있는 것을 무엇부터 확인할지로 쓴다.
 - 1순위 원인 후보의 근거 충분 여부(갖춘 근거, 부족한 근거)와 확정 전에 필요한 확인을 쓴다.
 - 2·3순위와 비교가 필요하면 짧게 덧붙인다.
 - 사람 승인이 필요하면 그 사유와 함께 승인 요청을, 아니면 QA 확인 후 확정함을 쓴다."""
@@ -158,7 +211,9 @@ def note_with_llm(review_result, candidates, outcome):
     if not candidates:
         return
     names = {c["cause_code"]: c["cause_name"] for c in candidates}
-    facts = {"분석 수준": review_result["analysis_level"], "사람 승인 필요": review_result["needs_approval"],
+    v = review_result.get("verdict") or {}
+    facts = {"QA 판정": {"판정": v.get("label"), "이유": v.get("reason"), "다음 확인": v.get("next_checks")} if v else None,
+             "분석 수준": review_result["analysis_level"], "사람 승인 필요": review_result["needs_approval"],
              "승인 사유": review_result["approval_reasons"],
              "후보별 검토": [{"순위": k["rank"], "원인": names[k["cause_code"]], "판정": k["evidence_status"],
                          "갖춘 근거": k["satisfied"], "부족한 근거": k["missing"]} for k in review_result["candidate_checks"]]}

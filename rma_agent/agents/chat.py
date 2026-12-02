@@ -78,7 +78,7 @@ STATE_NAMES = {"OPEN": "회신 전", "RESPONDED": "1차 회신 완료", "CLOSED"
                "NOT_REQUIRED": "승인 불필요", "WAITING": "승인 대기", "APPROVED": "승인", "REJECTED": "반려", "CONFIRMED": "확인 완료"}
 CS_HIDDEN = {"cause_candidates", "escape_candidates", "candidate_lots", "trace_summary", "recurrence_check",
              "cause_code", "cause_name", "process_id", "process_name", "equipment_id", "lot_id", "corrective_actions",
-             "past_action", "improvement"}
+             "past_action", "improvement", "incident", "cause_comparison", "next_checks", "analysis_plan"}
 
 CS_CAUSE_ANSWER = ("원인·설비·Lot 상세는 품질관리자가 검토하는 내용이라 이 화면에서는 안내하지 않습니다. "
                    "고객 안내는 회신 초안과 처리방안 제안을 참고해 주세요.")
@@ -167,6 +167,15 @@ def _rma_basics(rma, analysis):
         "분석 상태": _state(rma.get("analysis_state") or (analysis or {}).get("analysis_state")),
         "분석 수준": review.get("analysis_level") or triage.get("analysis_level"),
         "사람 승인 필요": review.get("needs_approval"), "승인 사유": review.get("approval_reasons") or None,
+        # each agent's own judgment (agents-0.5): what to do next is asked often
+        "QA 판정": ({"판정": review["verdict"]["label"], "이유": review["verdict"]["reason"],
+                    "다음 확인": review["verdict"].get("next_checks")} if review.get("verdict") else None),
+        "진행 중 사건 판단": ({"판단": {"ONGOING": "진행 중 사건", "NEW": "새 사건", "UNKNOWN": "판단 불가"}.get(
+            result["incident"]["status"]), "근거": result["incident"]["basis"], "격리": result["incident"]["containment"]}
+            if result.get("incident") else None),
+        "1·2순위 비교": ({"점수 차": (result["cause_comparison"] or {}).get("margin"),
+                       "박빙": (result["cause_comparison"] or {}).get("close_call"),
+                       "1순위 이유": (result["cause_comparison"] or {}).get("why_top")} if result.get("cause_comparison") else None),
     }.items() if v not in (None, "", [])}
 
 
