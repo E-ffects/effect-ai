@@ -680,8 +680,10 @@ AI 서버(FastAPI)는 아래 함수만 호출한다. 에이전트 내부(LangGra
 - **QA 재발 판정의 기록 (2026-12-02 합의)**: QA가 화면에서 재발 여부를 확정하면 Spring이 `app.rma_recurrence_decision`과 함께 `pcb.recurrence_review`에도 **새 행을 추가**한다(덮어쓰지 않음). 그래야 `same_lot_followup`, 대책별 재발 건수, 재발률·효과율 KPI가 QA 판정과 맞는다.
   - 행 단위: 품목(`rma_item_id`) × 대책(`corrective_action_id`). 대책이 없으면(`recurrence_check.status`가 `NOT_APPLICABLE`) 기록하지 않는다.
   - `verdict`: 재발·확산형 재발 → `RECURRENCE`(범위 밖 여부는 대책 범위와 Lot 이력으로 다시 계산), 조치 전 생산품 → `PRE_ACTION_PRODUCT`, 원인 재검토 → `PENDING_CAUSE_REVIEW`, 대책이 있는데 재발이 아니라고 판정(신규) → `NOT_RECURRENCE`.
-  - `lot_produced_after_action`·`symptom_match`는 저장된 분석의 `recurrence_check.checks`(`produced_after_action`, `symptom_confirmed`)에서, `cause_match`는 **QA가 채택한 원인 = 대책의 원인**인지로 채운다. QA가 AI 1순위와 다른 원인을 채택하면 AI가 고른 대책은 쓰지 않는다(채택 원인의 대책을 쓰거나 기록하지 않음).
+  - `lot_produced_after_action`·`symptom_match`는 저장된 분석의 `recurrence_check.checks`(`produced_after_action`, `symptom_confirmed`)에서, `cause_match`는 **QA가 채택한 원인 = 대책의 원인**인지로 채운다.
+  - **QA가 AI 1순위와 다른 원인을 채택하면 기록하지 않는다**(AI가 고른 대책은 다른 원인의 대책이라 틀린 기록이 됨). 한계: 그 RMA는 `same_lot_followup`과 대시보드 재발률·효과율 집계에서 빠진다. 개선안: 원인 채택 뒤 분석을 다시 돌려, AI가 채택 원인 기준으로 낸 `recurrence_check`로 기록한다.
   - `reviewed_at`: 확정 시각, `+09:00` 형식(AI가 분석 시점과 문자열로 비교).
+  - 번복을 넣으면 대시보드 재발률·효과율 쿼리도 같은 기준으로 바꾼다: `(rma_item_id, corrective_action_id)`별 `reviewed_at`이 가장 늦은 행만 남긴 뒤(`row_number() … = 1`) `RECURRENCE`를 센다. 행이 하나라도 있으면 재발로 세면 `NOT_RECURRENCE`가 반영되지 않는다.
   - AI는 분석할 때마다 DB를 직접 읽으며(갱신 불필요), (품목, 대책)마다 분석 시점까지의 **가장 최근 판정**만 본다. 그래서 재발에서 신규로 바꾸면 그 뒤 분석부터 후속 반품으로 세지 않는다.
 - 정확도 (v6, `results/20261130_recurrence_lot_v6_confirmed.md`): 재발 사건 5/5, Lot 72.2%, 반품 82.0%. Lot 단위 정밀도 47.8%라서 AI 제안은 확정이 아니라 **검토 요청**으로 쓴다.
 
@@ -764,7 +766,7 @@ AI 서버(FastAPI)는 아래 함수만 호출한다. 에이전트 내부(LangGra
 Spring이 승인·확정 결과를 DB에 저장한 **뒤에** 호출한다. AI는 DB에서 새 사례와 **기준표(원인·증상·유출 기준, QA 확정 기준, 공정·설비 목록)**를 다시 읽고 분류기와 챗봇 검색 색인을 갱신한다(2026-12-02부터 기준표 포함).
 
 - **주기 확인 (2026-12-02 추가):** AI 서버는 5분마다(`RMA_REFRESH_CHECK_S`, 0이면 끔) 원천 테이블이 바뀌었는지 확인하고, 바뀌었을 때만 같은 갱신을 한다. 확인 대상은 원인 판정, 접수 분류, 대책 등록·시행, 조사, 기준표 수정이다. 이 호출을 놓쳤거나(AI 재시작 중 등) 대책만 등록한 경우에도 최대 5분 안에 분석과 챗봇에 반영된다. 확인은 수 ms, 갱신은 바뀐 경우에만 약 1초(새 문서 임베딩 별도).
-- 대책·조사 등록 뒤에도 이 API를 호출하면 바로 반영된다(선택).
+- 대책·조사 등록 뒤에도 이 API를 호출하면 바로 반영된다(선택). 요청 값은 모두 선택이고 AI는 값과 관계없이 전체를 다시 읽으므로, 특정 RMA에 묶이지 않는 대책 등록·시행일 기록 때는 빈 본문 `{}`로 보내면 된다(로그용으로 `decision`에 이벤트 이름을 넣어도 된다).
 
 **요청**
 ```json
