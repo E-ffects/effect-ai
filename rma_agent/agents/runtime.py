@@ -74,7 +74,8 @@ GROWING = {
     "cause_assessment": "approved_at", "claim_cause": "decided_at", "symptom_assessment": "created_at",
     "corrective_action": "selected_at", "investigation": "opened_at",
 }
-CHECK_INTERVAL_S = 1800   # RMA_REFRESH_CHECK_S; 0 turns the check off
+CHECK_INTERVAL_S = 300    # RMA_REFRESH_CHECK_S; 0 turns the check off. A check is a few ms; a refresh (only when
+                          # something changed) about 0.7 s plus embedding the new documents
 log = logging.getLogger(__name__)
 _watch = {"interval_s": None, "checked_at": None, "refreshed_at": None, "reason": None, "fingerprint": None}
 
@@ -117,7 +118,7 @@ def check_once(on_change):
 
 
 def watch(on_change, interval_s=None):
-    """Start a daemon thread that runs check_once every interval_s (RMA_REFRESH_CHECK_S, default 30 min)."""
+    """Start a daemon thread that runs check_once every interval_s (RMA_REFRESH_CHECK_S, default 5 min)."""
     interval_s = int(os.environ.get("RMA_REFRESH_CHECK_S", CHECK_INTERVAL_S) if interval_s is None else interval_s)
     _watch["interval_s"] = interval_s
     if interval_s <= 0:

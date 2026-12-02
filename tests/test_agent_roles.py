@@ -101,3 +101,10 @@ def test_sample_request_reply_names_no_cause_area():
     review = {"candidate_checks": [check()], "verdict": {"status": "POSSIBLE_NO_DEFECT"}}
     text = cs.reply_draft(rt.masters, claim, {"minor_name": "쇼트", "minor_code": "ELEC02"}, [cand("A", 0.7)], review)
     assert "시료" in text and "조건" in text and "공정 쪽 요인" not in text
+
+
+def test_no_candidate_keeps_the_lot_but_no_scope():
+    """January returns: no confirmed case of the symptom yet. The lot is known; only the shared scope is not."""
+    from rma_agent.agents import manufacturing
+    out = manufacturing.incident({}, None, {}, {"lot_id": "LT-00001"}, [])
+    assert out["status"] == "UNKNOWN" and "원인 후보가 없어" in out["basis"] and "LT-00001" in out["containment"]

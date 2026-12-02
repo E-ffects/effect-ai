@@ -162,9 +162,12 @@ def incident(masters, store, claim, lot_trace, candidates, neighbors=None, issue
     is known and neither holds. UNKNOWN: no lot. neighbors: the re-review counts when the loop ran (else counted here
     for the leading candidate only)."""
     lot_id = lot_trace.get("lot_id")
-    if not lot_id or not candidates:
+    if not lot_id:
         return {"status": "UNKNOWN", "basis": "Lot을 몰라 생산 범위를 판단할 수 없습니다", "neighbor_returns": 0,
                 "where": None, "containment": "고객에게 Lot 번호(또는 Date code)를 받아 범위를 정합니다"}
+    if not candidates:  # no confirmed case of this symptom yet: no cause, so no shared machine or material to follow
+        return {"status": "UNKNOWN", "basis": "원인 후보가 없어 설비·자재를 공유한 범위를 정할 수 없습니다", "neighbor_returns": 0,
+                "where": None, "containment": f"이 Lot({lot_id}) 재고를 선별하고, QA 조사로 원인이 정해지면 범위를 다시 정합니다"}
     top = candidates[0]
     if neighbors is None or top["cause_code"] not in neighbors:
         neighbors = neighbor_returns(masters, store, claim, lot_trace, candidates[:1])
