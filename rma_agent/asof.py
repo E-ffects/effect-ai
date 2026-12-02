@@ -126,11 +126,14 @@ class AsOfStore:
         return rows
 
     # ---------- the claim being analysed
-    def claim(self, rma_id):
+    def claim(self, rma_id, reclassified=True):
+        """The return being analysed. reclassified=False keeps the intake label even after QA reclassified it
+        (triage is the proposal on the intake classification)."""
         row = self.conn.execute("""
             select r.rma_id, r.customer_id, cu.industry, r.opened_at, r.raw_text, r.reported_part_no,
                    r.reported_lot_no, r.reported_date_code, r.detection_stage, i.rma_item_id, i.lot_id,
                    i.input_qty, i.claimed_defect_qty, l.spec_id, s.intake_label, s.created_at label_at,
+                   s.primary_label, s.reclassified_at,
                    t.severity, t.analysis_level, t.decided_at triage_at
             from rma_claim r join customer cu using(customer_id) join rma_item i using(rma_id)
             join symptom_assessment s using(rma_item_id) left join qa_triage t using(rma_id)
@@ -141,8 +144,11 @@ class AsOfStore:
         self.subject = rma_id
         if claim["opened_at"] > self.as_of:
             raise FutureDataError(f"{rma_id} opened after as_of")
+        primary, reclassified_at = claim.pop("primary_label"), claim.pop("reclassified_at")
         if claim.pop("label_at") > self.as_of:
             claim["intake_label"] = None
+        elif reclassified and reclassified_at and reclassified_at <= self.as_of:
+            claim["intake_label"] = primary   # QA reclassified it (e.g. after the customer answered a re-query)
         triage_at = claim.pop("triage_at")
         if triage_at is None or triage_at > self.as_of:  # new intakes have no QA triage until QA confirms one
             claim["severity"] = claim["analysis_level"] = None
@@ -457,9 +463,16 @@ class AsOfStore:
         return rows
 
     def intake(self, rma_item_id):
-        """CS classification at intake: label and the phrases it was based on."""
-        rows = self._rows("""select intake_label, evidence_spans_json, created_at from symptom_assessment
-                             where rma_item_id=? and created_at<=?""", (rma_item_id, self.as_of), "created_at")
+        """CS classification: label and the phrases it was based on. Once QA reclassified the return by as_of (an intake
+        of INSUFFICIENT_INFO / UNCLASSIFIED after the customer's answer), the reclassified label is the one in force, as
+        on the screen; the intake label is kept as `intake_label_at_intake`."""
+        rows = self._rows("""select intake_label, primary_label, reclassified_at, evidence_spans_json, created_at
+                             from symptom_assessment where rma_item_id=? and created_at<=?""",
+                          (rma_item_id, self.as_of), "created_at")
         if not rows:
             return None
-        return {"intake_label": rows[0]["intake_label"], "evidence_spans": json.loads(rows[0]["evidence_spans_json"] or "[]")}
+        row = rows[0]
+        reclassified = bool(row["reclassified_at"] and row["reclassified_at"] <= self.as_of)
+        return {"intake_label": row["primary_label"] if reclassified else row["intake_label"],
+                "intake_label_at_intake": row["intake_label"], "reclassified": reclassified,
+                "evidence_spans": json.loads(row["evidence_spans_json"] or "[]")}

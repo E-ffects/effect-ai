@@ -45,7 +45,7 @@ def test_example_route_and_verdict(example):
 
 
 def test_requery_route_for_unknown_symptom():
-    r = run_analysis("RMA-07936")["result"]   # 정보 부족 접수
+    r = run_analysis("RMA-08972")["result"]   # 분류 불가 접수 (냄새, 라벨 훼손), QA 재분류 없음
     assert r["analysis_plan"]["route"] == "REQUERY" and r["qa_review"]["verdict"]["status"] == "REQUERY"
     assert r["drafts"]["reply_mode"] == "REQUERY"
 
@@ -151,7 +151,7 @@ def test_every_request_is_answered_without_the_loop():
 
 def test_requery_route_changes_the_flow():
     """The orchestrator's route changes what runs: no re-review loop and no improvement step on the re-query route."""
-    out = run_analysis("RMA-07936")
+    out = run_analysis("RMA-08972")
     o, r = out["result"]["orchestration"], out["result"]
     assert o["route"] == "REQUERY" and o["skipped"] == ["MANUFACTURING:개선안"] and not o["loop"]["ran"]
     assert r["improvement"] == {"process": [], "inspection": []} if "improvement" in r else True
@@ -170,3 +170,28 @@ def test_one_agent_failing_does_not_stop_the_analysis(monkeypatch):
     assert out["result"]["orchestration"]["failed"] == ["MANUFACTURING"]
     assert out["trace"][5]["failed"].startswith("RuntimeError") and out["result"]["cause_candidates"]
     assert out["result"]["drafts"]["customer_reply"] and out["result"]["drafts"]["improvement"]["process"] == []
+
+
+def test_reclassified_intake_is_analysed_with_the_qa_label():
+    """RMA-07936: intake INSUFFICIENT_INFO, QA reclassified it as APPR03 before the analysis started. The analysis uses
+    QA's label (as the screen shows it), not the intake one; triage stays on the intake classification."""
+    from rma_agent.agents.graph import triage
+    r = run_analysis("RMA-07936")["result"]
+    assert r["classification"]["minor_code"] == "APPR03" and r["analysis_plan"]["route"] != "REQUERY"
+    assert triage("RMA-07936")["provisional"] is True
+
+
+def test_manufacturing_answers_the_incident_question_without_the_loop():
+    """No re-review loop: QA asks whether this is an ongoing incident and decides after manufacturing answers.
+    The request carries no answer; manufacturing's reply is the judgement QA's verdict uses."""
+    out = run_analysis("RMA-08972")
+    step = out["trace"][4]
+    assert [s["agent"] for s in step["substeps"]] == ["QA", "MANUFACTURING", "QA"]
+    msgs = {m["id"]: m for m in step["messages"]}
+    ask = next(m for m in msgs.values() if m["type"] == "REQUEST" and m["to"] == "MANUFACTURING")
+    answer = next(m for m in msgs.values() if m.get("reply_to") == ask["id"])
+    assert answer["from"] == "MANUFACTURING" and answer["to"] == "QA"
+    assert answer["data"]["incident"] == out["result"]["incident"]["status"]
+    assert "새 사건" not in ask["content"] and "진행 중 사건:" not in ask["content"]
+    assert ask["id"] < answer["id"] < max(m["id"] for m in msgs.values() if m["from"] == "QA" and m["type"] == "DECISION")
+    assert not out["result"]["orchestration"]["loop"]["ran"]

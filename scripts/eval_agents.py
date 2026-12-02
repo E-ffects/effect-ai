@@ -40,7 +40,7 @@ def run(a):
                      "verdict": r["qa_review"].get("verdict", {}).get("status"), "incident": r["incident"]["status"],
                      "close": bool(r["cause_comparison"] and r["cause_comparison"]["close_call"]),
                      "route": r["analysis_plan"]["route"], "reply": r["drafts"]["reply_mode"],
-                     "loop": any(s.get("substeps") for s in out["trace"]),
+                     "loop": r["orchestration"]["loop"]["ran"],
                      "messages": sum(len(s["messages"]) for s in out["trace"])})
     Path(a.out).write_text(json.dumps(rows, ensure_ascii=False), encoding="utf-8")
     print(f"{a.start} {len(rows)}")
