@@ -213,3 +213,24 @@ def test_probes_are_split_from_the_status(client, monkeypatch):
     assert client.get(f"{B}/live").status_code == 200          # a DB outage does not restart the pod
     res = client.get(f"{B}/ready")
     assert res.status_code == 503 and res.json()["db"] == "down"
+
+
+def test_health_access_log_skips_only_successful_status_checks():
+    import logging
+
+    server.create_app(secret=None)
+    access = logging.getLogger("uvicorn.access")
+    assert server._ACCESS_FILTER in access.filters
+    server.create_app(secret=None)
+    assert access.filters.count(server._ACCESS_FILTER) == 1  # not added twice
+
+    def kept(path, status):
+        record = logging.LogRecord("uvicorn.access", logging.INFO, __file__, 0, '%s - "%s %s HTTP/%s" %d',
+                                   ("10.0.0.1:1234", "GET", path, "1.1", status), None)
+        return server._ACCESS_FILTER.filter(record)
+
+    for path in ("/ai/v1/live", "/ai/v1/ready", "/ai/v1/status", "/ai/v1/health", "/ai/v1/health?x=1"):
+        assert not kept(path, 200)
+    assert kept("/ai/v1/ready", 503)                 # failures stay visible
+    assert kept("/ai/v1/analyses/ana-1", 200)        # other routes stay visible
+    assert kept("/ai/v1/healthz", 200)
