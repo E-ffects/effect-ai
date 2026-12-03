@@ -125,7 +125,7 @@ def period(name, today):
     if name == "last_month":
         end = today.replace(day=1) - timedelta(days=1)
         return end.replace(day=1), end
-    return today - timedelta(days=30), today
+    return today - timedelta(days=29), today   # last 30 days with today, as the chat counts them
 
 
 def expected(item, today):

@@ -816,6 +816,12 @@ def chat(request):
                                            _today(request), get_runtime(), time.monotonic() + AGENT_SECOND_ROUND_S)
         except Exception as exc:   # no DB, a planner error: answer from the screen as before
             log.info("chat data lookup skipped: %s", exc)
+    if not data and data_question and not terms:
+        try:   # a count question always gets its count (the planner skipped some, 2026-12-03)
+            from .runtime import get_runtime
+            data = chat_agent.default_stats(message, audience, _today(request), get_runtime())
+        except Exception as exc:
+            log.info("chat default count skipped: %s", exc)
     if data:
         off_topic = False
         facts["데이터 조회"] = data["facts"]
@@ -850,7 +856,8 @@ def chat(request):
         answer = _out_of_scope(scope_type, cs) if scope_type == "GENERAL" else result["answer"].strip() or _out_of_scope(scope_type, cs)
         return {**reply, "status": "OUT_OF_SCOPE", "evidence": [], "answer": answer,
                 "model_version": f"{CHAT_VERSION}+{llm.model_name()}", "elapsed_ms": _ms(started)}
-    nav = result.get("navigate_path")
+    # a data answer stays on the screen: the LLM added a jump to the RMA list to 3 of 5 "반품 건수" answers (2026-12-03)
+    nav = None if data else result.get("navigate_path")
     # RMA·PATTERN 상세 화면을 보고 있을 때는 현재 대상 질문("이거뭔데" 등)에 다른 페이지로 이탈하지 않도록 자동 이동을 막는다
     if scope_type == "GENERAL" and nav and nav != "none" and nav in ui_actions.PAGES and nav != cur_page:
         spec = ui_actions.PAGES[nav]

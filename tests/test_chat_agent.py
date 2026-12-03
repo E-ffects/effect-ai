@@ -247,3 +247,47 @@ def test_out_of_scope_on_the_general_screen_is_one_fixed_sentence(fake_llm):
         out = ask("날씨 어때", audience=audience)
         assert out["status"] == "OUT_OF_SCOPE" and out["answer"] == chat_mod._out_of_scope("GENERAL", audience == "CS")
         assert ("원인" in out["answer"]) == (audience == "QUALITY")
+
+
+@pytest.mark.parametrize("message", ["반품 건수 알려줘", "반품 건수", "이번 달 쇼트 건수", "반품 개수"])
+def test_count_question_always_gets_its_count_and_stays_on_the_screen(monkeypatch, message):
+    """Production 2026-12-03 ("답변이 됐다 안 됐다"): "반품 건수" went to the LLM screen router now and then ("검색 '반품
+    건수'" applied), and 3 of 5 count answers also jumped to the RMA list. Now: a lookup even when the planner picks
+    none, and no navigation with a data answer."""
+    calls = []
+
+    def fake(task, instruction, facts, schema):
+        calls.append(task)
+        if task == "chat_plan":
+            return {"calls": [], "more": False}          # the planner skipping it
+        if task == "ui_route":
+            return pytest.fail("no screen routing for a count question")
+        return {"answer": "확인했어요.", "in_scope": True, "navigate_path": "/rmas"}
+    monkeypatch.setattr(llm, "model_name", lambda: "fake:model")
+    monkeypatch.setattr(llm, "generate", fake)
+    out = ask(message)
+    assert out["intent"] == "LOOKUP_RETURNS_STATS" and out["actions"] == [] and chat_agent.is_data_question(message)
+    stats = chat_agent.default_stats(message, "QUALITY", date.fromisoformat(TODAY), get_runtime())["facts"][0]
+    if "이번 달" in message:
+        assert stats["기간"].startswith("2026-12-01 ~ 2026-12-03") and stats["조건"] == "증상 쇼트"
+    else:
+        assert stats["기간"].endswith("(30일)")
+
+
+def test_no_period_in_the_question_is_always_the_same_30_days(fake_llm):
+    """"반품 건수" answered 1126 (31 days, the planner's dates) or 1077 (30 days) by turns (2026-12-03)."""
+    plan = {"calls": [{"tool": "returns_stats", "date_from": "2026-11-03", "date_to": TODAY, "group_by": "none"}], "more": False}
+    calls = fake_llm(plan)
+    ask("반품 건수 알려줘")
+    stats = next(f for t, _, f in calls if t == "chat")["데이터"]["데이터 조회"][0]
+    assert stats["기간"] == "2026-11-04 ~ 2026-12-03 (30일)"
+
+
+@pytest.mark.parametrize("message,period", [("2월 반품 건수 알려줘", "2026-02-01 ~ 2026-02-28 (28일)"),
+                                            ("1월 반품 몇 건이야?", "2026-01-01 ~ 2026-01-31 (31일)"),
+                                            ("지난달 반품 건수", "2026-11-01 ~ 2026-11-30 (30일)")])
+def test_a_named_month_is_its_calendar_month_whatever_the_planner_sends(fake_llm, message, period):
+    plan = {"calls": [{"tool": "returns_stats", "date_from": "2026-01-15", "date_to": "2026-03-01", "group_by": "none"}]}
+    calls = fake_llm(plan)
+    ask(message)
+    assert next(f for t, _, f in calls if t == "chat")["데이터"]["데이터 조회"][0]["기간"] == period
