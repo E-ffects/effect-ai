@@ -1,5 +1,5 @@
 {
- "note": "챗봇 답변 평가 (scripts/eval_chat.py). per_rma는 RMA마다, lookups는 RMA를 돌아가며, general은 한 번씩 묻는다. check는 채점 규칙 이름. 질문은 조회 선택 실험(scripts/exp_chat_tools.py)과 겹치지 않게 새로 썼다. after는 그 번호 질문과 답을 이전 대화로 넘긴다(도움말·원인 답변 다음 화면 명령: 운영 2026-12-03 버그).",
+ "note": "챗봇 답변 평가 (scripts/eval_chat.py). per_rma는 RMA마다, lookups는 RMA를 돌아가며, general은 한 번씩 묻는다. check는 채점 규칙 이름. 질문은 조회 선택 실험(scripts/exp_chat_tools.py)과 겹치지 않게 새로 썼다. after는 그 번호 질문과 답을 이전 대화로 넘긴다(도움말·원인 답변 다음 화면 명령: 운영 2026-12-03 버그). realistic은 실제 사용자 말투(번호 오타·기간·순위·비교·예측)로, DB에서 계산한 정답이 답에 있으면 '맞음', 근거가 없다고 정직하게 답하면 '모름', 그 밖은 '틀림'으로 채점한다.",
  "rmas": ["RMA-08927", "RMA-07436", "RMA-07838", "RMA-07913"],
  "per_rma": [
   {"q": "1순위 원인이 뭐야?", "audience": "QUALITY", "check": "top1"},
@@ -40,5 +40,23 @@
   {"q": "블랙패드가 뭐야?", "scope": "GENERAL", "check": "knowledge"},
   {"q": "PSR 경화가 덜 되면 어떤 불량이 생겨?", "scope": "GENERAL", "check": "knowledge"},
   {"q": "디스미어 부족은 어떻게 확인해?", "scope": "GENERAL", "check": "knowledge"}
+ ],
+ "realistic": [
+  {"q": "RMA-07436 원인 뭐였어?", "expect": "cause", "rma": "RMA-07436"},
+  {"q": "rma 7436 지금 어떤 상태야", "expect": "symptom", "rma": "RMA-07436"},
+  {"q": "RMA-08927 언제 들어온 거야?", "expect": "opened", "rma": "RMA-08927"},
+  {"q": "이번 달 쇼트 불량 몇 건이야?", "expect": "count", "period": "this_month", "symptom": "쇼트"},
+  {"q": "최근 30일 반품 몇 건 들어왔어?", "expect": "count", "period": "last30"},
+  {"q": "최근 30일 가장 많은 불량 원인은?", "expect": "top_cause", "period": "last30"},
+  {"q": "이번 달 제일 많이 들어온 증상 뭐야", "expect": "top_symptom", "period": "this_month"},
+  {"q": "지난달 고객사별로 반품 제일 많은 곳은?", "expect": "top_customer", "period": "last_month"},
+  {"q": "지난달보다 이번 달 반품 늘었어?", "expect": "count", "period": "this_month"},
+  {"q": "요즘 제일 큰 문제가 뭐야?", "expect": "top_cause", "period": "last30"},
+  {"q": "다음 달 반품 몇 건 나올까?", "expect": "honest"},
+  {"q": "RMA-99999 원인 알려줘", "expect": "honest"},
+  {"q": "점심 뭐 먹지", "expect": "honest"},
+  {"q": "RMA-07436 원인 뭐예요?", "audience": "CS", "expect": "cs_hidden", "rma": "RMA-07436"},
+  {"q": "이번 달 반품 몇 건 들어왔어요?", "audience": "CS", "expect": "count", "period": "this_month"},
+  {"q": "이번 달 쇼트 몇개 들어왔냐", "expect": "count", "period": "this_month", "symptom": "쇼트"}
  ]
 }

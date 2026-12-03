@@ -29,7 +29,7 @@ DEFAULT_MODEL = "openai:gpt-5.4-mini"
 BLOCKED_MODELS = {"gpt-6-astra", "gpt-6.1-sol", "gpt-6-sol", "gpt-5.5-pro"}  # not allowed for this project
 KEY_VARIABLE = {"openai": "OPENAI_API_KEY", "anthropic": "ANTHROPIC_API_KEY", "google_genai": "GOOGLE_API_KEY"}
 TIMEOUT_S = 30
-TASK_TIMEOUT_S = {"chat": 12}   # Spring waits 20 s for a chat answer (HttpAiClient.CHAT_TIMEOUT); no retry there
+TASK_TIMEOUT_S = {"chat": 12, "chat_plan": 6}   # Spring waits 20 s for a chat answer (HttpAiClient.CHAT_TIMEOUT); no retry there
 MIN_LEFT_S = 3                  # with less time left in the analysis budget, keep the template instead of calling
 _call_limit = contextvars.ContextVar("llm_call_limit", default=None)  # (timeout_s, retries) for the next generate()
 
@@ -155,6 +155,7 @@ class Outcome:
     def __init__(self, budget_s=None):
         self.n_used, self.failed, self.rejected = 0, False, False
         self.masking_failed = False   # customer text could not be masked: that LLM call was skipped
+        self.rejected_values = []     # what the last rejected output held that the facts do not (for a retry)
         self.deadline = time.monotonic() + budget_s if budget_s else None
 
     def limit(self, task):
@@ -194,12 +195,12 @@ def write(task, instruction, facts, schema, texts_of, outcome):
     bad = [n for text in texts for n in invented_numbers(text, facts)]
     if bad:
         log.warning("LLM %s rejected, numbers not in facts: %s", task, bad)
-        outcome.rejected = True
+        outcome.rejected, outcome.rejected_values = True, bad
         return None
     bad = [x for text in texts for x in invented_identifiers(text, facts)]
     if bad:
         log.warning("LLM %s rejected, codes or cause names not in facts: %s", task, bad)
-        outcome.rejected = True
+        outcome.rejected, outcome.rejected_values = True, bad
         return None
     outcome.n_used += 1
     return result
