@@ -29,6 +29,8 @@ import threading
 import urllib.request
 from pathlib import Path
 
+from .domain_profile import get_profile
+
 log = logging.getLogger(__name__)
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -51,10 +53,25 @@ NER_TYPES = {"NAME": "PERSON", "ORGANIZATION": "ORG", "ADDRESS": "ADDRESS", "ZIP
              "EMAIL": "EMAIL", "URL": "URL", "RRN": "ID_NO", "ALIEN_ID": "ID_NO", "PASSPORT": "ID_NO",
              "DRIVER_LICENSE": "ID_NO", "ACCOUNT_NUMBER": "ID_NO", "CARD_NUMBER": "ID_NO"}
 
-# Domain tokens the NER and the company rules must not touch
-# (lookarounds instead of \b: "A08품질" has no word boundary in Unicode regex)
-PROTECT = re.compile(r"PCB-[A-Z0-9-]+|(?<![A-Za-z0-9])LT-\d+|D/C\s?\d+|(?<![A-Za-z0-9])[A-Z]\d{2}(?!\d)"
-                     r"|\d[\d,]*\s?(?:pcs|PCS|ea|EA|개)|(?<![A-Za-z0-9])[A-Z]{2,}[A-Z0-9_]*-[A-Z0-9-]+")
+def _build_protect_regex():
+    patterns = list(get_profile().get("protected_patterns") or [])
+    if not patterns:
+        patterns = [
+            r"(?<![A-Za-z0-9])LT-\d+",
+            r"D/C\s?\d+",
+            r"(?<![A-Za-z0-9])[A-Z]\d{2}(?!\d)",
+            r"\d[\d,]*\s?(?:pcs|PCS|ea|EA|개)",
+            r"(?<![A-Za-z0-9])[A-Z]{2,}[A-Z0-9_]*-[A-Z0-9-]+",
+        ]
+    return re.compile("|".join(patterns))
+
+
+def _profile_domain_terms():
+    return set(get_profile().get("protected_domain_terms") or ())
+
+
+# Domain tokens the NER and the company rules must not touch (loaded from active domain profile)
+PROTECT = _build_protect_regex()
 # Always masked (structured, precise); applied before the protection
 RULES = [
     ("EMAIL", re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")),
@@ -68,11 +85,9 @@ LEGAL_FORM = re.compile(r"(?:주식회사|유한회사|\(주\)|\(유\)|㈜)\s?[�
                         r"|[가-힣A-Za-z0-9&]+\s?(?:주식회사|유한회사|\(주\)|\(유\)|㈜)")
 
 
-# Process and symptom words the NER has read as names ("무연 솔더", "차동 임피던스가", "오동작이" in the dataset texts).
+# Process and symptom words the NER has read as names (loaded from active domain profile).
 # Words of the master tables (symptoms, causes, processes, escapes) are added at first use (_domain_terms).
-DOMAIN_TERMS = {"무연", "유연", "차동", "임피던스", "오동작", "솔더", "솔더마스크", "리플로", "플럭스", "비아", "도금", "에칭",
-                "브릿지", "보이드", "크랙", "쇼트", "숏트", "단선", "블리스터", "실크", "패드", "동박", "적층", "드릴",
-                "박리", "변색", "산화", "냉땜", "미납", "들뜸", "휨", "기포", "이물", "스크래치", "찍힘"}
+DOMAIN_TERMS = _profile_domain_terms()
 JOSA = ("으로", "에서", "에게", "까지", "부터", "이", "가", "은", "는", "을", "를", "의", "에", "도", "로", "와", "과", "만")
 
 

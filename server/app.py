@@ -510,6 +510,51 @@ def create_app(secret=..., runner=None):
     def live():
         return {"status": "ok"}
 
+    @app.get(f"{BASE}/health/pnp")
+    def health_pnp():
+        from pathlib import Path
+        from rma_agent import domain_profile, policy, privacy
+        from rma_agent.agents.llm import model_name
+        checks = {}
+        ok = True
+        try:
+            prof = domain_profile.get_profile()
+            checks["profile"] = {
+                "ok": True,
+                "domain_name": prof.get("domain_name"),
+                "rules_version": prof.get("rules_version"),
+                "viewer": prof.get("viewer", "none"),
+                "defect_majors_count": len(prof.get("defect_majors") or []),
+                "protected_patterns_count": len(prof.get("protected_patterns") or []),
+            }
+        except Exception as exc:
+            ok = False
+            checks["profile"] = {"ok": False, "error": str(exc)}
+        try:
+            pol = policy.get_policy()
+            checks["policy"] = {"ok": True, "version": pol.get("version"), "roles": sorted((pol.get("roles") or {}).keys())}
+        except Exception as exc:
+            ok = False
+            checks["policy"] = {"ok": False, "error": str(exc)}
+        checks["llm"] = {"configured": bool(model_name()), "model": model_name() or "off"}
+        checks["masking"] = privacy.status()
+        sop_path = Path(__file__).resolve().parents[1] / "data" / "pnp_sop_docs.json"
+        checks["sop_overlay"] = {"exists": sop_path.exists()}
+        return {"ok": ok, "checks": checks}
+
+    @app.get(f"{BASE}/pnp/profile", dependencies=auth)
+    def pnp_profile():
+        from rma_agent import domain_profile
+        prof = domain_profile.get_profile()
+        return {
+            "domain_name": prof.get("domain_name"),
+            "rules_version": prof.get("rules_version"),
+            "viewer": prof.get("viewer", "none"),
+            "defect_majors": [m[0] for m in (prof.get("defect_majors") or [])],
+            "stage_names": prof.get("stage_names") or {},
+            "industry_names": prof.get("industry_names") or {},
+        }
+
     @app.get(f"{BASE}/ready")
     def ready():
         from fastapi.responses import JSONResponse

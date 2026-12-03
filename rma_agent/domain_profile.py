@@ -18,6 +18,28 @@ DEFAULT_PROFILE_NAME = "pcb"
 _GENERIC_DEFAULTS = {
     "domain_name": "제조",
     "rules_version": "generic-v1",
+    "viewer": "none",
+    "product_code_regex": r"[A-Z]{2,6}-[A-Z0-9]+-[A-Z0-9]+",
+    "protected_patterns": [
+        r"(?<![A-Za-z0-9])LT-\d+",
+        r"D/C\s?\d+",
+        r"(?<![A-Za-z0-9])[A-Z]\d{2}(?!\d)",
+        r"\d[\d,]*\s?(?:pcs|PCS|ea|EA|개)",
+        r"(?<![A-Za-z0-9])[A-Z]{2,}[A-Z0-9_]*-[A-Z0-9-]+",
+    ],
+    "protected_domain_terms": [],
+    "defect_majors": [],
+    "symptom_words": [],
+    "stage_names": {
+        "CUSTOMER_IQC": "고객 수입검사",
+        "CUSTOMER_RELIABILITY": "고객 신뢰성 시험",
+        "FIELD": "현장 사용",
+    },
+    "industry_names": {
+        "AUTOMOTIVE": "차량 전장",
+        "SEMICONDUCTOR": "반도체",
+        "INDUSTRIAL": "산업용",
+    },
     "llm_system_prompt": (
         "너는 제조사 품질(QA) 조직의 RMA(반품) 분석 보조다.\n"
         "규칙:\n"
@@ -84,6 +106,9 @@ def get_profile():
 def reload_profile(spec=None):
     global _cached_key, _cached_profile
     with _lock:
-        _cached_profile = load_profile(spec)
-        _cached_key = (spec if spec is not None else os.environ.get("RMA_DOMAIN_PROFILE", "")).strip()
+        if spec is not None:
+            os.environ["RMA_DOMAIN_PROFILE"] = str(spec).strip()
+        key = os.environ.get("RMA_DOMAIN_PROFILE", "").strip()
+        _cached_profile = load_profile(key)
+        _cached_key = key
         return _cached_profile
