@@ -128,7 +128,7 @@ def test_greeting_on_an_rma_screen_names_the_return_and_its_leading_cause():
     req = {"thread_id": "t", "message": "안녕", "history": [], "scope": {"type": "RMA", "id": "RMA-08927"},
            "context": rma_context()}
     q = chat({**req, "audience": "QUALITY"})
-    assert q["intent"] == "GREETING" and "RMA-08927(쇼트)" in q["answer"] and "외층 에칭 잔동" in q["answer"]
+    assert q["intent"] == "GREETING" and "RMA-08927(쇼트)" in q["answer"] and "외층 에칭 잔동이에요" in q["answer"]
     c = chat({**req, "audience": "CS"})
     assert "외층 에칭 잔동" not in c["answer"] + str(c["suggestions"]) and "RMA-08927" in c["answer"]
     none = chat({**req, "audience": "QUALITY", "context": rma_context(with_analysis=False)})

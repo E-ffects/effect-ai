@@ -249,7 +249,8 @@ def _greeting(scope_type, scope, context, cs):
         if cs:
             asks = ["고객에게 뭐라고 회신하면 돼요?", "처리방안은 뭐가 좋아요?", "비슷한 사례는 어떻게 처리했어요?"]
         elif top:
-            line += f" 지금 1순위 원인 후보는 {top.get('cause_name')}예요."
+            name = top.get("cause_name") or ""
+            line += f" 지금 1순위 원인 후보는 {name}{'이에요' if josa(name, '이').endswith('이') else '예요'}."
             asks = ["왜 그게 1순위야?", "같은 Lot에서 다른 반품도 있어?", "이거 재발로 봐야 해?"]
         else:
             line += " 아직 원인분석 결과가 없어요. 분석을 실행하면 원인 후보와 근거를 같이 볼 수 있어요."
