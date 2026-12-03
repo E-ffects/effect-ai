@@ -73,6 +73,31 @@ DOMAIN_WORDS = tuple(get_profile()["chat_domain_words"])
 
 def domain_words():
     return tuple(get_profile()["chat_domain_words"])
+
+
+_master_cache = {}
+
+
+def master_words():
+    """Cause, symptom and process names from the master tables ("블랙패드가 뭐야?", "디스미어 부족은 어떻게 확인해?" hold no
+    general domain word). Full name, the part before "(" and the part inside it, lower case."""
+    try:
+        from .runtime import get_runtime
+        masters = get_runtime().masters
+    except Exception:
+        return ()
+    if _master_cache.get("id") != id(masters):
+        names = [c.get("cause_name") for c in masters["causes"].values()]
+        names += [s.get("minor_name") for s in masters["symptoms"].values()]
+        names += [p.get("process_name") for p in masters["processes"].values()]
+        words = set()
+        for name in filter(None, names):
+            head, _, rest = name.partition("(")
+            words |= {name, head.strip(), rest.rstrip(")").strip()}
+        _master_cache.update(id=id(masters), words=tuple(w.lower() for w in words if len(w) >= 2))
+    return _master_cache["words"]
+
+
 STATE_NAMES = {"OPEN": "회신 전", "RESPONDED": "1차 회신 완료", "CLOSED": "종료", "RECEIVED": "접수", "TRIAGED": "QA 판정 완료",
                "ANALYZING": "분석 중", "CAUSE_DECIDED": "원인 확정", "NOT_REQUESTED": "분석 전", "QUEUED": "분석 대기",
                "RUNNING": "분석 중", "SUCCEEDED": "분석 완료", "PARTIAL": "분석 완료(설명 일부 생략)", "FAILED": "분석 실패",
@@ -110,13 +135,13 @@ def _today(request):
 
 def intent_of(message):
     text = message.lower()
+    compact = text.replace(" ", "")  # "데이터 베이스 자료 줘" -> "데이터베이스자료줘"
+    help_ = any(w.replace(" ", "") in compact for w in HELP_WORDS)
     for intent, words in INTENT_WORDS:
         if any(w in text for w in words):
-            return intent
-    compact = text.replace(" ", "")  # "데이터 베이스 자료 줘" -> "데이터베이스자료줘"
-    if any(w.replace(" ", "") in compact for w in HELP_WORDS):
-        return "HELP"
-    return "OTHER"
+            # "사용법 알려줘": the summary words ("알려줘", "설명") are too general to beat a help word
+            return "HELP" if help_ and intent == "SUMMARY" else intent
+    return "HELP" if help_ else "OTHER"
 
 
 def _clarify(message, scope_type, cs):
@@ -273,11 +298,17 @@ def _candidates(result, n=3):
     return out
 
 
+_BASIS_DETAIL = re.compile(r"\s*\([^)]*\)")
+
+
 def _similar(items, cs):
     out = []
     for s in (items or [])[:5]:
+        basis = s.get("basis")
+        if cs and basis:  # "같은 설비(OLE-02)": the equipment (and any Lot) in brackets is hidden from CS
+            basis = _BASIS_DETAIL.sub("", basis)
         row = {"RMA": s.get("rma_id"), "접수일": s.get("claim_date"), "증상": s.get("minor_name"),
-               "유사도": s.get("similarity"), "판단 근거": s.get("basis"), "원인 확정까지 일수": s.get("days_to_resolve")}
+               "유사도": s.get("similarity"), "판단 근거": basis, "원인 확정까지 일수": s.get("days_to_resolve")}
         if not cs:
             actions = [_short(a.get("description"), 100) for a in s.get("corrective_actions") or []][:2]
             row.update({"원인": s.get("cause_name"), "설비": s.get("equipment_id"),
@@ -532,7 +563,7 @@ def chat(request):
         template = "사내 PCB 품질·CS 기준과 과거 사례를 바탕으로 안내드립니다."
 
     words = [w for w in domain_words() if scope_type != "GENERAL" or w not in DEICTIC_WORDS]
-    off_topic = intent == "OTHER" and not history and not any(w in message.lower() for w in words)
+    off_topic = intent == "OTHER" and not history and not any(w in message.lower() for w in words + list(master_words()))
     if not off_topic:
         hint = ((context.get("rma") or {}).get("symptom") or {}).get("minor_name") if scope_type == "RMA" else \
             (context.get("pattern") or {}).get("title") if scope_type == "PATTERN" else None
@@ -551,7 +582,7 @@ def chat(request):
             template = "현재 질문과 직접 일치하는 사내 기준·사례가 검색되지 않았습니다. 구체적인 불량 유형이나 RMA 번호를 함께 알려주시면 더 정확히 안내해 드립니다."
         reply["warnings"] += rag_warnings
     if scope_type == "RMA" and not cs and not off_topic and (context.get("analysis") or {}).get("as_of"):
-        lookup = _lookup(message, scope["id"], context["analysis"])
+        lookup = _lookup(message, scope["id"], context["analysis"], intent)
         if lookup:
             reply["intent"] = f"LOOKUP_{lookup['tool'].upper()}"
             facts["추가 조회"] = lookup["facts"]
@@ -586,10 +617,18 @@ def chat(request):
             "model_version": f"{CHAT_VERSION}+{llm.model_name()}", "elapsed_ms": _ms(started)}
 
 
-def _lookup(message, rma_id, analysis):
+def _lookup(message, rma_id, analysis, intent=None):
     """A DB lookup the analysis result does not answer (chat_tools), at the analysis time. QUALITY only. None when the
-    question needs none or the RMA is not in the AI's DB."""
-    tool = chat_tools.pick(message, llm.Outcome())
+    question needs none or the RMA is not in the AI's DB.
+    A similar-case question ("예전에 비슷한 반품 있었어?") is answered from the analysis' similar cases: a lookup only
+    when it names the Lot, the customer or the equipment (keyword rules). The LLM picked the customer lookup for it
+    and its rows replaced the similar cases (scripts/eval_chat.py, 2026-12-03)."""
+    if intent == "SIMILAR":
+        tool = chat_tools.pick_rule(message)
+        if tool == "cause_history" and not any(w in message for w in ("대책", "조치", "효과")):
+            tool = None   # "예전에 비슷한 반품": "예전에" alone is not a question about past actions
+    else:
+        tool = chat_tools.pick(message, llm.Outcome())
     if not tool:
         return None
     try:

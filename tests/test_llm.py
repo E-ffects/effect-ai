@@ -67,6 +67,24 @@ def test_invented_numbers():
     assert llm.invented_numbers("검출률 2.5%", facts) == ["2.5"]
 
 
+def test_invented_identifiers(monkeypatch):
+    monkeypatch.setattr(llm, "_known_names", [])
+    llm.set_known_names({"ENIG_NI_CORROSION": "ENIG Ni 부식(블랙패드)", "HANDLING_SCRATCH": "취급 스크래치",
+                         "ROOT_CAUSE_PENDING": "원인 분석 진행 중"})
+    facts = {"근거": ["RMA-06926에서 ENIG Ni 부식(블랙패드) 확정", "ENIG-01 Ni 도금액 +3.2σ", "Lot LT-01275",
+                    "OLE-02 이상 없음"]}
+    # codes and names from the facts, the short form of a name, an ordinary phrase: fine
+    assert llm.invented_identifiers("RMA-06926과 같은 Lot LT-01275, ENIG-01 설비의 ENIG Ni 부식이 유력합니다. "
+                                    "원인 분석 진행 중입니다.", facts) == []
+    # "02" is in the facts (OLE-02), so the number check passes an invented ENIG-02; the code check does not
+    assert llm.invented_numbers("ENIG-02에서도 확인됐습니다", facts) == []
+    assert llm.invented_identifiers("ENIG-02에서도 확인됐습니다", facts) == ["ENIG-02"]
+    assert llm.invented_identifiers("RMA-06925도 같습니다", facts) == ["RMA-06925"]
+    # a cause the facts never mention ("최근 같은 제품에서 스크래치 사례가 있어")
+    assert llm.invented_identifiers("최근 취급 스크래치 사례가 있어 함께 확인이 필요합니다", facts) == ["취급 스크래치"]
+    assert llm.invented_identifiers("", facts) == []
+
+
 def test_blocked_models(monkeypatch):
     for name in ("openai:gpt-6-sol", "openai:GPT-5.5-pro", "gpt-6.1-sol"):
         monkeypatch.setenv("RMA_LLM", name)

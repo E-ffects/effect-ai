@@ -153,6 +153,46 @@ def test_llm_answer_from_facts_only(llm_on):
     assert "원인 후보" in seen["데이터"] and "고객 회신 초안" not in seen["데이터"]  # only what the intent needs
 
 
+def test_llm_invented_code_or_cause_falls_back(llm_on):
+    """Numbers pass ("02" is in the facts) but the equipment / cause is not: the template answer."""
+    from rma_agent.agents.runtime import get_runtime
+    get_runtime()   # registers the cause names
+    llm_on.setattr(llm, "generate", lambda *a: {"answer": "ENIG-02에서도 같은 문제가 있었어요.", "in_scope": True})
+    out = ask("원인이 뭐야?")
+    assert out["status"] == "FALLBACK" and out["warnings"] == ["LLM_OUTPUT_REJECTED"]
+    llm_on.setattr(llm, "generate", lambda *a: {"answer": "최근 취급 스크래치 사례도 있어요.", "in_scope": True})
+    assert ask("원인이 뭐야?")["status"] == "FALLBACK"
+
+
+def test_cs_similar_case_basis_hides_the_equipment():
+    ctx = rma_context()
+    ctx["analysis"]["result"]["similar_cases"][0]["basis"] = "같은 증상+같은 설비(OLE-02)+문장 유사"
+    out = ask("비슷한 사례 있었나요?", audience="CS", context=ctx)
+    assert "OLE-02" not in out["answer"] + json.dumps(out["evidence"], ensure_ascii=False)
+
+
+def test_similar_case_question_uses_the_analysis_not_a_lookup(llm_on):
+    llm_on.setattr(chat_tools_module(), "pick_llm", lambda *a: pytest.fail("no LLM lookup for a similar-case question"))
+    llm_on.setattr(llm, "generate", lambda *a: {"answer": "비슷한 사례가 있어요.", "in_scope": True})
+    out = ask("예전에 비슷한 반품 있었어?")
+    assert out["intent"] == "SIMILAR" and out["evidence"][0]["type"] == "SIMILAR_CASE"
+
+
+def chat_tools_module():
+    from rma_agent.agents import chat_tools
+    return chat_tools
+
+
+def test_help_and_master_terms():
+    from rma_agent.agents.chat import intent_of
+    from rma_agent.agents.runtime import get_runtime
+    assert intent_of("사용법 알려줘") == "HELP" and intent_of("원인 알려줘") == "CAUSE"
+    get_runtime()
+    # a cause name alone ("블랙패드") is in scope: the panel searches the quality documents
+    out = ask("블랙패드가 뭐야?", scope={"type": "GENERAL"}, context={})
+    assert out["status"] != "OUT_OF_SCOPE" and any(e["type"] == "KNOWLEDGE" for e in out["evidence"])
+
+
 def test_llm_invented_number_falls_back(llm_on):
     llm_on.setattr(llm, "generate", lambda *a: {"answer": "불량률 37.5%입니다.", "in_scope": True})
     out = ask("원인이 뭐야?")
