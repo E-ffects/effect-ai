@@ -14,6 +14,8 @@ from datetime import date, timedelta
 PAGES = {
     "/quality/dashboard": {"label": "품질 대시보드", "role": "QUALITY", "keys": ("from", "to")},
     "/cs/dashboard": {"label": "고객대응 대시보드", "role": "CS", "keys": ("from", "to")},
+    "/cs/intake": {"label": "반품 접수", "role": "CS", "keys": ()},
+    "/quality/approvals": {"label": "원인 판정", "role": "QUALITY", "keys": ()},
     "/rmas": {"label": "RMA 조회", "role": None,
               "keys": ("q", "product", "defectType", "classification", "status", "severity", "recurrence", "from", "to", "overDays")},
     "/quality/patterns": {"label": "불량 패턴 분석", "role": "QUALITY", "keys": ("from", "to", "product")},
@@ -24,6 +26,8 @@ QUALITY_ONLY_KEYS = ("severity", "recurrence")
 
 # words that pick the target screen (checked in order); with none, the current screen is kept
 PAGE_WORDS = [
+    ("/cs/intake", ("반품 접수", "새 반품", "접수 화면", "접수하")),
+    ("/quality/approvals", ("원인 판정", "승인 대기", "판정 대기", "승인 화면", "판정 화면")),
     ("/quality/recurrence", ("알림", "재발 관리", "재발관리")),
     ("/quality/reports", ("보고서",)),
     ("/quality/patterns", ("패턴",)),
@@ -130,10 +134,32 @@ def plan(message, page, audience, today):
     """Return {"actions": [...], "answer": "..."} when the message is a screen command, else None."""
     t = message.lower()
     cs = audience == "CS"
+
+    # 특정 RMA 번호로 바로 이동 ("RMA-08927 열어줘", "RMA-08927 상세 보여줘")
+    rma_m = re.search(r"\b(RMA-\d{4,6})\b", message.upper())
+    if rma_m and any(w in t for w in OPEN_WORDS + ("상세", "이동", "들어가")):
+        rma_id = rma_m.group(1)
+        return {
+            "actions": [{"type": "navigate", "path": f"/rmas/{rma_id}/case", "query": {}, "summary": f"{rma_id} 상세 열기"}],
+            "answer": f"{rma_id} 상세 화면을 열었습니다.",
+        }
+
     target = next((p for p, words in PAGE_WORDS if any(w in t for w in words)), None) or (page if page in PAGES else None)
     if target is None:
-        return None
+        # 상세/접수/판정 화면에서도 목록 필터·기간 명령을 내리면 RMA 조회로 이동해 적용
+        has_list_cue = (
+            any(w in t + " " for _, words in MAJORS for w in words)
+            or any(w in t for w in SYMPTOM_WORDS)
+            or any(w in t for _, words in CS_STATUS + CLASSIFICATION + RECURRENCE_WORDS for w in words)
+            or bool(re.search(r"심각도\s*\d|(\d+)\s*일\s*(?:넘|이상|초과|경과)", t))
+        )
+        if has_list_cue and any(w in t for w in OPEN_WORDS + ("필터", "찾아", "검색")):
+            target = "/rmas"
+        else:
+            return None
     if cs and PAGES[target]["role"] == "QUALITY":
+        return None
+    if not cs and PAGES[target]["role"] == "CS":
         return None
     if target in ("/quality/dashboard", "/cs/dashboard"):
         target = "/cs/dashboard" if cs else "/quality/dashboard"
