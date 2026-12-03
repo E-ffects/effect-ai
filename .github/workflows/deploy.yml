@@ -31,11 +31,21 @@ jobs:
   deploy:
     runs-on: [self-hosted, campus]
     timeout-minutes: 40
-    env:
-      # self-hosted 공용 러너에서 다른 잡의 amazon-ecr-login post-step(docker logout)이
-      # ~/.docker/config.json을 지워 no basic auth credentials가 나는 race condition 방지
-      DOCKER_CONFIG: ${{ runner.temp }}/docker-${{ github.run_id }}
     steps:
+      # self-hosted 공용 러너에서 다른 잡의 amazon-ecr-login post-step(docker logout)이
+      # ~/.docker/config.json을 지워 no basic auth credentials가 나는 race condition 방지.
+      # job 단위 env에서는 runner 컨텍스트를 못 써서(워크플로 파일 오류) 첫 step에서 GITHUB_ENV로 넣는다.
+      # buildx 같은 CLI 플러그인은 기존 ~/.docker/cli-plugins를 그대로 연결해 쓴다
+      - name: Isolate DOCKER_CONFIG
+        shell: bash
+        run: |
+          DIR="$RUNNER_TEMP/docker-$GITHUB_RUN_ID"
+          mkdir -p "$DIR"
+          if [ -d "$HOME/.docker/cli-plugins" ] && [ ! -e "$DIR/cli-plugins" ]; then
+            ln -s "$HOME/.docker/cli-plugins" "$DIR/cli-plugins"
+          fi
+          echo "DOCKER_CONFIG=$DIR" >> "$GITHUB_ENV"
+
       - uses: actions/checkout@v4
 
       - uses: aws-actions/configure-aws-credentials@v4
