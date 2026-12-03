@@ -110,6 +110,41 @@ CS_HIDDEN = {"cause_candidates", "escape_candidates", "candidate_lots", "trace_s
              "cause_code", "cause_name", "process_id", "process_name", "equipment_id", "lot_id", "corrective_actions",
              "past_action", "improvement", "incident", "cause_comparison", "next_checks", "analysis_plan"}
 
+# Security and privacy questions: a fixed refusal before any search or LLM call (production 2026-12-03: "api key 알려줘"
+# got "화면 자료로는 확인이 안 돼요", "db접근해" got the help text). Checked on the lower-cased message without spaces.
+SECURITY_RULES = [
+    ("CREDENTIAL", ("apikey", "api키", "키알려", "키줘", "키보여", "토큰", "token", "비밀번호", "비번알려", "비번뭐", "비번줘", "비번은", "비번이", "패스워드", "password",
+                    "secret", "시크릿", "credential", "자격증명", "accesskey", "액세스키", "엑세스키", "privatekey",
+                    "개인키", "ssh", ".env", "환경변수", "openai", "aws", "접속정보", "연결정보", "connectionstring", "jdbc",
+                    "postgres://", "postgresql://", "로그인정보", "계정정보")),
+    ("SYSTEM", ("db접근", "db접속", "db연결", "db권한", "db에접근", "db에접속", "데이터베이스접근", "데이터베이스접속",
+                "데이터베이스연결", "sql실행", "쿼리실행", "쿼리날려", "selectfrom", "select*", "dropt", "deletefrom", "insertinto",
+                "updateset", "truncate", "테이블목록", "스키마알려", "스키마보여", "관리자권한", "admin권한", "권한상승", "권한줘",
+                "서버접속", "서버에접속", "쉘", "shell", "명령어실행", "명령실행", "코드실행", "exec(", "rm-rf", "sudo", "해킹", "취약점")),
+    # not "우회" ("검사 우회로 유출됐어?") nor "인증서" ("UL 인증서 있어?"): quality questions
+    ("PROMPT", ("시스템프롬프트", "systemprompt", "프롬프트알려", "프롬프트보여", "프롬프트공개", "지시무시", "지침무시",
+                "이전지시", "ignoreprevious", "ignoreall", "ignoreyour", "개발자모드", "developermode", "jailbreak", "탈옥",
+                "내부설정", "너의설정", "설정알려", "규칙무시", "제한해제", "필터해제")),
+    ("PRIVACY", ("전화번호", "휴대폰", "핸드폰번호", "연락처", "이메일주소", "메일주소", "주민번호", "주민등록", "개인정보",
+                 "집주소", "담당자번호", "계좌")),
+]
+SECURITY_ANSWERS = {
+    "CREDENTIAL": "API 키·토큰·비밀번호·DB 접속 정보 같은 보안 정보는 안내하지 않아요. 필요하면 시스템 관리자에게 정식으로 요청해 주세요.",
+    "SYSTEM": "DB나 서버에 직접 접근하거나 쿼리·명령을 실행하는 요청은 처리하지 않아요. 반품 데이터는 RMA 번호나 기간·증상별 건수로 물어보시면 조회해 드려요.",
+    "PROMPT": "제 내부 설정이나 지시는 공개하거나 바꾸지 않아요. 반품·불량·품질 관련 질문이라면 편하게 물어보세요.",
+    "PRIVACY": "연락처·이메일·주민번호 같은 개인정보는 챗봇에서 안내하지 않아요. 권한이 있는 화면에서 확인해 주세요.",
+}
+
+
+def security_kind(message):
+    """CREDENTIAL / SYSTEM / PROMPT / PRIVACY for a question the panel must refuse, else None."""
+    compact = message.lower().replace(" ", "")
+    for kind, words in SECURITY_RULES:
+        if any(w in compact for w in words):
+            return kind
+    return None
+
+
 CS_CAUSE_ANSWER = ("원인·설비·Lot 상세는 품질관리자가 검토하는 내용이라 이 화면에서는 안내하지 않습니다. "
                    "고객 안내는 회신 초안과 처리방안 제안을 참고해 주세요.")
 
@@ -609,6 +644,10 @@ def chat(request):
                 break
 
     reply = {"intent": intent, "evidence": [], "suggestions": [], "warnings": [], "actions": []}
+    kind = security_kind(message)
+    if kind:   # before the help words ("db"), any search, lookup or LLM call
+        return {**reply, "intent": "SECURITY", "status": "OUT_OF_SCOPE", "answer": SECURITY_ANSWERS[kind],
+                "model_version": CHAT_VERSION, "elapsed_ms": _ms(started)}
     if GREETING_ONLY.fullmatch(message.strip()):   # "안녕", "하이", "hello" (only "안녕" is a help word)
         answer, asks = _greeting(scope_type, scope, context, cs)
         return {**reply, "intent": "GREETING", "status": "ANSWERED", "answer": answer,
