@@ -1,0 +1,72 @@
+{
+  "domain_name": "배터리 셀·모듈",
+  "rules_version": "battery-v1",
+  "viewer": "none",
+  "product_code_regex": "BAT-[A-Z0-9]+-[A-Z0-9]+",
+  "protected_patterns": [
+    "BAT-[A-Z0-9-]+",
+    "(?<![A-Za-z0-9])LT-\\d+",
+    "D/C\\s?\\d+",
+    "(?<![A-Za-z0-9])[A-Z]\\d{2}(?!\\d)",
+    "\\d[\\d,]*\\s?(?:pcs|PCS|ea|EA|cell|CELL|개)",
+    "(?<![A-Za-z0-9])[A-Z]{2,}[A-Z0-9_]*-[A-Z0-9-]+"
+  ],
+  "protected_domain_terms": [
+    "스웰링", "저전압", "자체방전", "절연저항", "전해액", "누액", "탭용접", "레이저용접",
+    "양극", "음극", "분리막", "전극", "코팅", "슬러리", "노칭", "스태킹", "포메이션", "에이징", "OCV", "DCIR"
+  ],
+  "defect_majors": [
+    ["전기·성능 불량", ["전압", "저전압", "용량", "방전", "OCV", "DCIR", "내부저항", "절연"]],
+    ["용접·조립 불량", ["용접", "탭", "버스바", "리드", "단선", "접촉"]],
+    ["외관·기구 불량", ["스웰링", "팽창", "누액", "찌그러짐", "스크래치", "파우치", "실링"]],
+    ["열·안전 불량", ["발열", "열폭주", "쇼트", "단락", "과열"]],
+    ["식별·추적 불량", ["바코드", "라벨", "마킹", "시리얼"]]
+  ],
+  "symptom_words": ["스웰링", "저전압", "누액", "발열", "용접", "절연", "쇼트", "단선", "스크래치"],
+  "stage_names": {
+    "CUSTOMER_IQC": "고객 수입검사",
+    "CELL_FORMATION": "포메이션·에이징",
+    "MODULE_EOL": "모듈 EOL 검사",
+    "PACK_ASSEMBLY": "팩 조립 공정",
+    "CUSTOMER_RELIABILITY": "고객 신뢰성 시험",
+    "FIELD": "차량·현장 운행"
+  },
+  "industry_names": {
+    "EV": "전기차(EV)",
+    "ESS": "에너지저장장치(ESS)",
+    "INDUSTRIAL": "산업용"
+  },
+  "llm_system_prompt": "너는 이차전지(배터리 셀·모듈) 제조사 품질(QA) 조직의 RMA(반품) 분석 보조다.\n규칙:\n- 주어진 사실(JSON)만 쓴다. 사실에 없는 원인, 수치, 날짜, 장비, 조치를 만들지 않는다.\n- 수치는 사실에 적힌 그대로 옮긴다. 계산하거나 반올림하지 않는다.\n- 확정되지 않은 원인은 '유력', '의심', '후보'로 쓰고 단정하지 않는다.\n- 한국어 존댓말, 짧고 구체적인 문장으로 쓴다. 코드값은 쓰지 말고 이름으로 쓴다.\n- '사실', 'JSON', '입력' 같은 말을 쓰지 않는다. 근거가 없으면 '확인된 기록이 없습니다'처럼 쓴다.",
+  "classifier_default_question": "증상 확인을 위해 문의드립니다. 불량 현상(저전압·스웰링·누액·절연·용접 등), 발생 공정, 측정치(OCV/DCIR 등)를 알려 주십시오.",
+  "chat_domain_words": [
+    "rma", "반품", "불량", "접수", "고객", "배터리", "셀", "모듈", "팩", "품질", "qa", "cs",
+    "분석", "증상", "패턴", "검사", "lot", "로트", "원인", "회신", "처리", "조치",
+    "재발", "설비", "공정", "스웰링", "저전압", "누액", "용접", "이 건", "이건", "이거", "여기", "지금"
+  ],
+  "item_names": {
+    "slurry_viscosity_cp": "슬러리 점도",
+    "coating_loading_mg_cm2": "전극 로딩량",
+    "laser_power_w": "레이저 용접 출력",
+    "sealing_temp_c": "파우치 실링 온도",
+    "electrolyte_weight_g": "전해액 주액량",
+    "ocv_drop_mv": "OCV 전압 강하",
+    "dcir_mohm": "내부저항(DCIR)"
+  },
+  "certainty_names": {
+    "CONFIRMED": "확정",
+    "PROBABLE": "추정"
+  },
+  "event_names": {
+    "PREVENTIVE_MAINTENANCE": "예방 보전",
+    "CALIBRATION": "교정",
+    "EQUIPMENT_FAULT": "설비 고장",
+    "REPAIR": "수리",
+    "RECIPE_CHANGE": "레시피 변경",
+    "CONSUMABLE_CHANGE": "소모품 교체"
+  },
+  "test_item_names": {
+    "EOL_OCV": "EOL OCV 검사",
+    "EOL_DCIR": "EOL DCIR 검사",
+    "EOL_IR": "EOL 절연저항 검사"
+  }
+}

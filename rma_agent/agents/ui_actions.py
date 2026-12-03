@@ -15,6 +15,7 @@ from typing import Literal, Optional
 from pydantic import BaseModel
 
 from . import llm
+from ..domain_profile import get_profile
 
 log = logging.getLogger(__name__)
 
@@ -43,15 +44,20 @@ PAGE_WORDS = [
     ("/rmas", ("rma", "반품", "목록", "조회", "접수 건", "건 보여", "건만")),
 ]
 
-MAJORS = [  # (major_name used by the RMA list filter, words)
-    ("전기적 불량", ("전기", "쇼트", "단락", "오픈", "단선", "절연", "도통")),
-    ("납땜·실장 불량", ("납땜", "실장", "솔더", "브릿지", "냉납")),
-    ("구조·적층 불량", ("구조", "적층", "박리", "층간", "디라미", "휨", "워피지")),
-    ("외관 불량", ("외관", "스크래치", "변색", "오염", "얼룩")),
-    ("치수·가공 불량", ("치수", "가공", "드릴", "홀 ", "외형")),
-    ("식별·추적 불량", ("식별", "추적", "마킹", "라벨", "바코드")),
-]
-SYMPTOM_WORDS = ("쇼트", "오픈", "단선", "브릿지", "냉납", "박리", "스크래치", "변색", "오염", "휨")  # searched with q (minor_name)
+def _majors():
+    return [(name, tuple(words)) for name, words in (get_profile().get("defect_majors") or [])]
+
+
+def _symptom_words():
+    return tuple(get_profile().get("symptom_words") or ())
+
+
+def _product_regex():
+    return re.compile(get_profile().get("product_code_regex") or r"[A-Z]{2,6}-[A-Z0-9]+-[A-Z0-9]+")
+
+
+MAJORS = _majors()
+SYMPTOM_WORDS = _symptom_words()
 
 CS_STATUS = [("OPEN", ("회신 전", "회신전", "회신 안", "회신하지", "미회신", "접수 상태", "아직 회신")),
              ("RESPONDED", ("회신 완료", "회신했", "회신한", "1차 회신")),
@@ -156,8 +162,8 @@ def plan(message, page, audience, today):
     if target is None:
         # 상세/접수/판정 화면에서도 목록 필터·기간 명령을 내리면 RMA 조회로 이동해 적용
         has_list_cue = (
-            any(w in t + " " for _, words in MAJORS for w in words)
-            or any(w in t for w in SYMPTOM_WORDS)
+            any(w in t + " " for _, words in _majors() for w in words)
+            or any(w in t for w in _symptom_words())
             or any(w in t for _, words in CS_STATUS + CLASSIFICATION + RECURRENCE_WORDS for w in words)
             or bool(re.search(r"심각도\s*\d|(\d+)\s*일\s*(?:넘|이상|초과|경과)", t))
         )
@@ -180,16 +186,16 @@ def plan(message, page, audience, today):
         parts.append(f"기간 {period[2]} ({period[0]}~{period[1]})")
 
     if target in ("/rmas", "/quality/patterns"):
-        part = re.search(r"PCB-[A-Z0-9]+-[A-Z0-9]+", message.upper())
+        part = _product_regex().search(message.upper())
         if part and "product" in spec["keys"]:
             query["product"] = part.group(0)
             parts.append(f"제품 {part.group(0)}")
     if target == "/rmas":
-        major = next((name for name, words in MAJORS if any(w in t + " " for w in words)), None)
+        major = next((name for name, words in _majors() if any(w in t + " " for w in words)), None)
         if major:
             query["defectType"] = major
             parts.append(f"불량 유형 {major}")
-        symptom = next((w for w in SYMPTOM_WORDS if w in t), None)
+        symptom = next((w for w in _symptom_words() if w in t), None)
         if symptom:
             query["q"] = symptom
             parts.append(f"증상 '{symptom}'")
@@ -315,12 +321,14 @@ def _validate_llm_route(route, audience):
             parts.append(f"기간 {f_d}~{t_d}")
     if "product" in allowed_keys and route.get("product"):
         prod = str(route["product"]).strip().upper()
-        if re.match(r"^PCB-[A-Z0-9]+-[A-Z0-9]+$", prod):
+        if _product_regex().fullmatch(prod):
             query["product"] = prod
             parts.append(f"제품 {prod}")
     if "defectType" in allowed_keys and route.get("defectType"):
-        query["defectType"] = route["defectType"]
-        parts.append(f"불량 유형 {route['defectType']}")
+        allowed_majors = {name for name, _ in _majors()}
+        if not allowed_majors or route["defectType"] in allowed_majors:
+            query["defectType"] = route["defectType"]
+            parts.append(f"불량 유형 {route['defectType']}")
     if "q" in allowed_keys and route.get("q"):
         qv = str(route["q"]).strip()[:40]
         if qv:

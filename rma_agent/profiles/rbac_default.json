@@ -1,0 +1,45 @@
+{
+  "version": "rbac-v1",
+  "roles": {
+    "QUALITY": {
+      "allowed_paths": [
+        "/quality/dashboard",
+        "/quality/approvals",
+        "/rmas",
+        "/quality/patterns",
+        "/quality/recurrence",
+        "/quality/reports"
+      ],
+      "allow_rma_case": true,
+      "hidden_fields": []
+    },
+    "CS": {
+      "allowed_paths": [
+        "/cs/dashboard",
+        "/cs/intake",
+        "/rmas"
+      ],
+      "allow_rma_case": true,
+      "hidden_fields": [
+        "cause_candidates",
+        "escape_candidates",
+        "candidate_lots",
+        "trace_summary",
+        "recurrence_check",
+        "cause_code",
+        "cause_name",
+        "process_id",
+        "process_name",
+        "equipment_id",
+        "lot_id",
+        "corrective_actions",
+        "past_action",
+        "improvement",
+        "incident",
+        "cause_comparison",
+        "next_checks",
+        "analysis_plan"
+      ]
+    }
+  }
+}

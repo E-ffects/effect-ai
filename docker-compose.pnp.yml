@@ -1,0 +1,27 @@
+# Plug & Play 1-Command 실행 템플릿 (경량 PnP Phase 3)
+# 사용 예:
+#   RMA_DOMAIN_PROFILE=pcb     docker compose -f docker-compose.pnp.yml up --build
+#   RMA_DOMAIN_PROFILE=battery docker compose -f docker-compose.pnp.yml up --build
+services:
+  effect-ai:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "${AI_PORT:-8000}:8000"
+    environment:
+      RMA_DOMAIN_PROFILE: ${RMA_DOMAIN_PROFILE:-pcb}
+      RMA_RBAC_POLICY: ${RMA_RBAC_POLICY:-rbac_default}
+      RMA_LLM: ${RMA_LLM:-openai:gpt-5.4-mini}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-}
+      RMA_MASKING: ${RMA_MASKING:-on}
+      RMA_DATABASE_URL: ${RMA_DATABASE_URL:-}
+    volumes:
+      - ./data:/app/data
+      - ./rma_agent/profiles:/app/rma_agent/profiles:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ai/v1/health/pnp')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3

@@ -65,9 +65,8 @@ DEICTIC_WORDS = ("이 건", "이건", "이거", "여기", "지금")
 # Search hits below this score are not shown as evidence (2026-12-01: relevant questions scored >= 0.35, unrelated ones
 # such as "데이터베이스 자료 줘" or "점심 메뉴" <= 0.27, hybrid search)
 MIN_HIT_SCORE = 0.30
-STAGE_NAMES = {"CUSTOMER_IQC": "고객 수입검사", "SMT_REFLOW": "SMT·리플로", "ICT_FUNCTION": "ICT·기능검사",
-               "CUSTOMER_RELIABILITY": "고객 신뢰성 시험", "FIELD": "현장 사용"}
-INDUSTRY_NAMES = {"AUTOMOTIVE": "차량 전장", "SEMICONDUCTOR": "반도체", "INDUSTRIAL": "산업용"}
+STAGE_NAMES = dict(get_profile().get("stage_names") or {})
+INDUSTRY_NAMES = dict(get_profile().get("industry_names") or {})
 RECURRENCE_NAMES = {"RECURRENCE": "재발", "PRE_ACTION_PRODUCT": "조치 전 생산품(재발 아님)",
                     "PENDING_CAUSE_REVIEW": "원인 확인 대기", "NOT_APPLICABLE": "재발 판정 대상 아님"}
 EVIDENCE_NAMES = {"SUFFICIENT": "충분", "PARTIAL": "일부 부족", "INSUFFICIENT": "부족"}
