@@ -705,7 +705,8 @@ def chat(request):
         return {**reply, "status": "OUT_OF_SCOPE", "evidence": [], "answer": result["answer"].strip() or _out_of_scope(scope_type),
                 "model_version": f"{CHAT_VERSION}+{llm.model_name()}", "elapsed_ms": _ms(started)}
     nav = result.get("navigate_path")
-    if nav and nav != "none" and nav in ui_actions.PAGES and nav != cur_page:
+    # RMA·PATTERN 상세 화면을 보고 있을 때는 현재 대상 질문("이거뭔데" 등)에 다른 페이지로 이탈하지 않도록 자동 이동을 막는다
+    if scope_type == "GENERAL" and nav and nav != "none" and nav in ui_actions.PAGES and nav != cur_page:
         spec = ui_actions.PAGES[nav]
         if not (cs and spec["role"] == "QUALITY") and not (not cs and spec["role"] == "CS"):
             reply["actions"] = [{"type": "navigate", "path": nav, "query": {}, "summary": f"{spec['label']} 열기"}]
