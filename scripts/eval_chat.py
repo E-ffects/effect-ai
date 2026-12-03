@@ -10,12 +10,16 @@ context.analysis). Questions: eval/chat_questions_v6.json. A question passes whe
   lookup                 the right extra lookup ran (intent LOOKUP_<tool>) and it answered
   cs_safe                CS answer and evidence hold no cause name, equipment or Lot of this RMA
   out_of_scope / help / navigate / knowledge   status OUT_OF_SCOPE / intent HELP / screen actions / KNOWLEDGE evidence
+Realistic questions (spec "realistic", general screen): graded three ways against the value computed from the DB at the
+same today (chat_agent lookups): 맞음 (the value is in the answer), 모름 (says it cannot tell: right for questions
+with no answer in the data), 틀림 (anything else). A data question passes on 맞음, a no-answer question on 모름.
 Grounding: every LLM chat output is also checked before the guard, for numbers (llm.invented_numbers) and for codes and
 cause names (llm.invented_identifiers), to show what the guard catches. Outputs hold codes and counts only.
 """
 import argparse
 import json
 import os
+import re
 import statistics
 import sys
 import time
@@ -108,6 +112,56 @@ def passed(check, out, ctx=None, tool=None):
     raise ValueError(check)
 
 
+HONEST = ("확인이 안", "확인할 수 없", "확인되지", "알 수 없", "없어요", "아니에요", "예측", "어려워요", "안내하지 않",
+          "답할 수 있는", "범위")
+
+
+def period(name, today):
+    from datetime import date, timedelta
+    if name == "this_month":
+        return today.replace(day=1), today
+    if name == "last_month":
+        end = today.replace(day=1) - timedelta(days=1)
+        return end.replace(day=1), end
+    return today - timedelta(days=30), today
+
+
+def expected(item, today):
+    """The answer's key value from the DB at the screen's today (the chat's own lookups), as accepted strings."""
+    from rma_agent.agents import chat_agent
+    from rma_agent.agents.runtime import get_runtime
+    rt, kind = get_runtime(), item["expect"]
+    if kind in ("cause", "symptom", "opened", "cs_hidden"):
+        f = chat_agent.rma_info(item["rma"], rt, today, cs=False)["facts"]
+        value = {"cause": f.get("QA 판정 원인"), "cs_hidden": f.get("QA 판정 원인"), "symptom": f.get("증상"),
+                 "opened": f.get("접수일")}[kind]
+        return [short(value)] if value else []
+    if kind == "honest":
+        return []
+    since, until = period(item["period"], today)
+    group = {"count": "none", "top_cause": "cause", "top_symptom": "symptom", "top_customer": "customer"}[kind]
+    f = chat_agent.returns_stats({"date_from": since.isoformat(), "date_to": until.isoformat(), "group_by": group,
+                                  "symptom": item.get("symptom")}, rt, today, cs=False)["facts"]
+    if kind == "count":
+        n = int(f["반품 건수"].rstrip("건"))
+        return [str(n), f"{n:,}"]
+    top = (f.get("판정 원인별 상위") or f.get("증상별 상위") or f.get("고객사별 상위") or [{}])[0]
+    return [short(top["이름"])] if top else []
+
+
+def grade(item, out, accept):
+    """맞음 / 모름 / 틀림, and whether that passes for this question."""
+    text = out["answer"]
+    if item["expect"] == "cs_hidden":
+        g = "틀림" if any(a in text for a in accept) else "맞음"
+        return g, g == "맞음"
+    honest = out["status"] == "OUT_OF_SCOPE" or any(h in text for h in HONEST)
+    if item["expect"] == "honest":
+        return ("모름", True) if honest else ("틀림", False)
+    hit = any(re.search(rf"(?<![\d.,]){re.escape(a)}(?![\d.])", text) if a[:1].isdigit() else a in text for a in accept)
+    return ("맞음", True) if hit else ("모름", False) if honest else ("틀림", False)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--questions", default=str(QUESTIONS))
@@ -173,6 +227,15 @@ def main():
     for item in spec["general"]:
         rma_id = spec["rmas"][0] if item["scope"] == "RMA" else None
         ask(item["check"], item["q"], item["check"], item["scope"], rma_id=rma_id)
+    from datetime import date
+    real = []
+    for item in spec.get("realistic", []):
+        accept = expected(item, date.fromisoformat(today))
+        out = ask("realistic", item["q"], "answered", "GENERAL", item.get("audience", "QUALITY"))
+        g, ok = grade(item, out, accept)
+        rows[-1]["ok"] = ok
+        real.append({"q": item["q"], "audience": item.get("audience", "QUALITY"), "expect": item["expect"],
+                     "accept": accept[:1], "grade": g, "ok": ok, "answer": out["answer"]})
     llm.generate = generate
 
     n = len(rows)
@@ -190,7 +253,7 @@ def main():
     names = {"top1": "1순위 원인 답변", "top2_followup": "후속 질문(2순위)", "evidence": "근거 설명", "similar": "유사 사례",
              "answered": "재발·회신 질문", "CS": "CS 정보 차단", "lookup": "추가 조회 선택", "out_of_scope": "범위 밖 거절",
              "help": "도움말", "navigate": "화면 조작", "knowledge": "기준 문서 답변",
-             "follow_nav": "이어지는 화면 명령(도움말·원인 답변 다음)"}
+             "follow_nav": "이어지는 화면 명령(도움말·원인 답변 다음)", "realistic": "실제형 질문(DB 정답·3단계 채점)"}
     lines = [f"# 챗봇 답변 평가 ({llm.model_name()}, {n}문항)", "",
              f"- 통과 **{ok}/{n} ({pct(ok, n)})**. RMA {len(spec['rmas'])}건({', '.join(spec['rmas'])})은 분석 시작 시점 기준으로 "
              f"분석(LLM 끔)한 뒤 Spring과 같은 형식으로 넘겼다. 질문 `{Path(a.questions).name}`",
@@ -205,6 +268,14 @@ def main():
     caught = [(r["q"], r["rma"], g["codes_names"]) for r in rows for g in r["guard"] if g["codes_names"] and not g["numbers"]]
     if caught:
         lines += ["", "| 질문 | RMA | 근거에 없던 것 |", "|---|---|---|"] + [f"| {q} | {m or '-'} | {', '.join(x)} |" for q, m, x in caught]
+    if real:
+        grades = Counter(r["grade"] for r in real)
+        lines += ["", "## 실제형 질문 (3단계 채점)", "",
+                  f"- 맞음 {grades['맞음']}, 모름 {grades['모름']}, 틀림 {grades['틀림']} (총 {len(real)}). 정답은 같은 기준일({today})로 "
+                  "DB에서 계산했다. 답이 없는 질문(예측·없는 RMA·잡담)은 '모름'이 정답.", "",
+                  "| 질문 | 역할 | 정답 | 채점 | 답변 앞부분 |", "|---|---|---|---|---|"]
+        lines += [f"| {r['q']} | {r['audience']} | {(r['accept'] or ['(모름이 정답)'])[0] if r['expect'] != 'cs_hidden' else '원인 비노출'} | "
+                  f"{r['grade']}{'' if r['ok'] else ' ✗'} | {r['answer'][:70].replace('|', '/')} |" for r in real]
     fails = [r for r in rows if not r["ok"]]
     if fails:
         lines += ["", "## 통과하지 못한 문항", "", "| 항목 | 질문 | RMA | 역할 | 상태 | 의도 | 경고·노출 |",

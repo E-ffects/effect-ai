@@ -26,7 +26,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-from . import chat_tools, llm, ui_actions
+from . import chat_agent, chat_tools, llm, ui_actions
 from .. import rag
 from ..domain_profile import get_profile
 from ..errors import InvalidInput
@@ -39,6 +39,8 @@ SCOPES = ("RMA", "PATTERN", "GENERAL")
 MAX_MESSAGE = 1000
 HISTORY_TURNS = 6
 EVIDENCE_LIMIT = 5
+AGENT_SECOND_ROUND_S = 5   # a second lookup round only within this (Spring waits 20 s, the answer call takes up to 12)
+RETRY_WITHIN_S = 10        # one rewrite of a rejected answer only while this much of the 20 s is used
 
 # Checked in this order; the first intent with a matching word wins.
 INTENT_WORDS = [
@@ -113,7 +115,8 @@ CS_CAUSE_ANSWER = ("원인·설비·Lot 상세는 품질관리자가 검토하�
 
 INSTRUCTION = """품질 시스템 화면의 에이전트 패널에서 담당자 질문에 답하라. 동료에게 설명하듯 자연스러운 존댓말(~요)로 쓴다.
 - '데이터'('검색 자료' 포함)와 '이전 대화'에 있는 내용만 쓴다. 검색 자료는 이 접수가 아니라 과거 사례·사내 기준이므로 그렇게 구분해 쓴다. 질문에 답할 자료가 데이터에 전혀 없을 때만 '지금 화면 자료로는 확인이 안 돼요'라고 쓴다.
-- '추가 조회'는 이 반품 기준으로 DB를 새로 조회한 결과다. 있으면 그 건수와 RMA 번호로 답하고, 조회에 없는 건수는 지어내지 않는다.
+- '추가 조회'는 이 반품 기준으로, '데이터 조회'는 질문에 맞춰 DB를 새로 조회한 결과다(기간 건수, 다른 RMA 정보). 있으면 그 건수·이름·RMA 번호로 답하고, 조회에 없는 건수나 합계·비율은 계산해서 새로 만들지 않는다. 조회 '결과'에 없다고 나오면 그대로 알린다. 데이터 조회의 기간은 질문의 기간(이번 달 = 이달 1일~오늘)으로 조회한 것이니 그 기간의 답으로 바로 쓴다. 길이가 다른 두 기간을 비교할 때는 '하루 평균'으로 비교한다.
+- 질문에 답할 자료가 없으면 지어내지 말고 확인이 안 된다고 쓴 뒤, 대신 물어볼 수 있는 것(RMA 번호로 묻기, 기간·증상·고객사별 건수)을 한 문장으로 안내한다. 미래 예측(다음 달 건수 등)은 하지 않는다.
 - 첫 문장에 질문의 답을 바로 쓴다. 이어서 근거를 1~2문장으로 쓰고, 담당자가 다음에 확인할 일이 데이터에 있으면(부족한 근거, 회신 대기 등) 마지막 한 문장으로 쓴다. 전체 2~4문장, 줄바꿈과 목록 기호 없이 쓴다.
 - 영문 코드·상태값(예: SMT_REFLOW, NOT_APPLICABLE, WAITING)은 쓰지 않고 데이터에 있는 한국어 이름을 쓴다. RMA·Lot·설비 번호와 수치는 데이터 그대로, 수량 단위는 '개'로 쓴다.
 - 원인 근거는 원인 종류에 맞게 쓴다: 공정 원인은 공정 조건·설비 기록, 자재 원인은 자재 Lot·공급사 기록, 검사 유출은 검출률. 해당 종류의 근거가 데이터에 있으면 '근거가 없다'고 쓰지 않는다.
@@ -161,7 +164,7 @@ def intent_of(message):
 def _clarify(message, scope_type, cs):
     """Return a clarifying question + clickable suggestions when a request is genuinely ambiguous."""
     t = message.strip().lower()
-    has_rma_id = bool(re.search(r"\bRMA-\d{4,6}\b", message.upper()))
+    has_rma_id = bool(chat_agent.RMA_ID.search(message))   # "rma07436", "RMA 7436" too
     has_specific = (
         has_rma_id
         or bool(re.search(r"PCB-[A-Z0-9]+-[A-Z0-9]+|LT-\d+", message.upper()))
@@ -543,7 +546,9 @@ def chat(request):
     intent = own_intent = intent_of(message)
     # A screen command ("최근 30일 쇼트 불량 보여줘") is checked before the follow-up rule: after a help or Lot answer
     # the command took that turn's intent and was answered as help / a Lot lookup (production, 2026-12-03)
-    command = ui_actions.plan(message, request.get("page"), audience, _today(request)) if intent == "OTHER" else None
+    data_question = chat_agent.is_data_question(message)   # "몇 건이야?": answered with counts, not a screen command
+    command = ui_actions.plan(message, request.get("page"), audience, _today(request)) \
+        if intent == "OTHER" and not data_question else None
     if intent == "OTHER" and history and not command:  # follow-up question ("그럼 2순위는?"): keep the previous topic
         for turn in reversed(request.get("history") or []):
             previous = intent_of(turn.get("text") or "") if turn and turn.get("role") == "user" else "OTHER"
@@ -568,7 +573,7 @@ def chat(request):
     patterns_ctx = None if cs else context.get("patterns")
     dashboard_ctx = context.get("dashboard")
     live_ctx = bool(alerts_ctx or patterns_ctx or dashboard_ctx)
-    if command is None and own_intent == "OTHER":
+    if command is None and own_intent == "OTHER" and not data_question:
         # no keyword rule hit: the LLM tool router (#37) decides. Only for a message with no intent of its own: an RMA
         # question ("원인 뭐예요?") is not a screen command, and the extra call cost ~1.2 s on every one (eval 2.7 -> 3.9 s)
         command = ui_actions.plan_llm(message, request.get("page"), audience, _today(request), history)
@@ -656,14 +661,42 @@ def chat(request):
         return {**reply, "status": "ANSWERED", "evidence": [e for e in reply["evidence"] if e["type"] in ("SIMILAR_CASE", "RMA")],
                 "answer": CS_CAUSE_ANSWER, "model_version": CHAT_VERSION, "elapsed_ms": _ms(started)}
 
+    # Questions the screen's context does not answer (another return, counts over a period): the LLM picks DB lookups
+    # (chat_agent). An off-topic-looking question gets them only when it names a return or asks for counts.
+    data = None
+    if chat_agent.should_plan(message, scope_type, scope.get("id")) and \
+            (not off_topic or chat_agent.RMA_ID.search(message) or any(w in message for w in chat_agent.COUNT_WORDS)):
+        try:
+            from .runtime import get_runtime
+            data = chat_agent.plan_and_run(message, history, screen_label_of(scope_type, scope), facts, audience,
+                                           _today(request), get_runtime(), time.monotonic() + AGENT_SECOND_ROUND_S)
+        except Exception as exc:   # no DB, a planner error: answer from the screen as before
+            log.info("chat data lookup skipped: %s", exc)
+    if data:
+        off_topic = False
+        facts["데이터 조회"] = data["facts"]
+        known = {e["rma_id"] for e in data["evidence"]}
+        # General screen: the lookups are the answer; search hits for "몇 건이야?" were unrelated standards shown as evidence
+        others = [] if scope_type == "GENERAL" else [e for e in reply["evidence"] if e.get("rma_id") not in known]
+        reply["evidence"] = (data["evidence"] + others)[:EVIDENCE_LIMIT]
+        if not reply["intent"].startswith("LOOKUP_"):
+            reply["intent"] = f"LOOKUP_{data['tools'][0].upper()}"
+        found = chat_agent.template(data["facts"])
+        template = found if scope_type == "GENERAL" else f"{template} {found}"
+
     outcome = llm.Outcome()
-    screen_label = (f"RMA 상세 {scope['id']}" if scope_type == "RMA" else
-                    f"불량 패턴 {scope['id']}" if scope_type == "PATTERN" else
-                    "범용 RMA 어시스턴스")
     llm_facts = {"사용자 역할": "고객대응관리자(CS)" if cs else "품질관리자(QUALITY)",
-                 "화면": screen_label,
+                 "화면": screen_label_of(scope_type, scope),
                  "질문": message, "이전 대화": history, "데이터": facts}
     result = llm.write("chat", INSTRUCTION, llm_facts, _Answer, lambda r: [r["answer"]], outcome)
+    if result is None and outcome.rejected and not outcome.failed and time.perf_counter() - started < RETRY_WITHIN_S:
+        # One rewrite before the template: told what was not in the data, the second answer usually drops it
+        # (a whole template answer read stiff for one invented figure)
+        retry = INSTRUCTION + (f"\n- 직전 답변에 데이터에 없는 값({', '.join(map(str, outcome.rejected_values[:5]))})이 있어 "
+                               "쓰지 못했다. 데이터에 그대로 있는 숫자·번호·이름만 쓰고, 합계·비율·차이를 새로 계산하지 않는다.")
+        result = llm.write("chat", retry, llm_facts, _Answer, lambda r: [r["answer"]], outcome)
+        if result is not None:
+            reply["warnings"].append("LLM_REWRITTEN")
     if result is None:
         reply["warnings"] += ["LLM_UNAVAILABLE"] if outcome.failed or llm.model_name() is None else ["LLM_OUTPUT_REJECTED"]
         return {**reply, "status": "FALLBACK", "answer": template, "model_version": CHAT_VERSION,
@@ -682,6 +715,11 @@ def chat(request):
                 reply["evidence"] = (alert_ev + [e for e in reply["evidence"] if not e.get("rma_id") or e["rma_id"] not in known])[:EVIDENCE_LIMIT]
     return {**reply, "status": "ANSWERED", "answer": result["answer"].strip(),
             "model_version": f"{CHAT_VERSION}+{llm.model_name()}", "elapsed_ms": _ms(started)}
+
+
+def screen_label_of(scope_type, scope):
+    return (f"RMA 상세 {scope.get('id')}" if scope_type == "RMA" else
+            f"불량 패턴 {scope.get('id')}" if scope_type == "PATTERN" else "범용 RMA 어시스턴스")
 
 
 def _lookup(message, rma_id, analysis, intent=None):

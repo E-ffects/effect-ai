@@ -450,6 +450,36 @@ class AsOfStore:
                           (customer_id, since, until, self.as_of, self.as_of, intake_label), "created_at")
         return [r for r in rows if r["rma_id"] != self.subject]
 
+    def returns_between(self, since, until):
+        """Every return opened in [since, until] (until capped at as_of) with its symptom as known at as_of (the
+        reclassified one once QA reclassified it). For the chat's period counts; the analysed return is not excluded."""
+        until = min(until, self.as_of)
+        return self._rows("""select r.rma_id, r.opened_at, r.customer_id, s.created_at,
+                                    case when s.reclassified_at is not null and s.reclassified_at<=? then s.primary_label
+                                         else s.intake_label end symptom
+                             from rma_claim r join rma_item i using(rma_id) join symptom_assessment s using(rma_item_id)
+                             where r.opened_at>=? and r.opened_at<=? and s.created_at<=?""",
+                          (self.as_of, since, until, self.as_of), "created_at")
+
+    def decided_causes(self, since=None, until=None, rma_id=None):
+        """QA cause decisions known at as_of (same rule as applied_causes), for the returns opened in [since, until] or
+        for one return: [{rma_id, cause_code, decided_at}]."""
+        where, params = ["cc.applicability in ('APPLIES', 'APPLIES_PHOTO_ONLY')", "cc.decided_at<=?", "a.approved_at<=?"], \
+            [self.as_of, self.as_of]
+        if rma_id:
+            where.append("i.rma_id=?")
+            params.append(rma_id)
+        if since:
+            where.append("r.opened_at>=?")
+            params.append(since)
+        if until:
+            where.append("r.opened_at<=?")
+            params.append(min(until, self.as_of))
+        return self._rows(f"""select i.rma_id, a.cause_code, cc.decided_at
+                              from claim_cause cc join cause_assessment a using(cause_assessment_id)
+                              join rma_item i using(rma_item_id) join rma_claim r using(rma_id)
+                              where {' and '.join(where)} order by cc.decided_at, i.rma_id""", tuple(params), "decided_at")
+
     def occurrence_actions(self, cause_code):
         """Corrective actions on the occurrence of a cause, chosen by as_of (implemented_at hidden until it happens)."""
         rows = self._rows("""select corrective_action_id, investigation_id, action_category, description, cause_code, scope_json,

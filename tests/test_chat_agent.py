@@ -1,0 +1,107 @@
+"""Chat data lookups the LLM picks (rma_agent.agents.chat_agent) and the rewrite of a rejected answer (chat.py)."""
+from datetime import date
+
+import pytest
+
+from rma_agent import chat
+from rma_agent.agents import chat_agent, llm
+from rma_agent.agents.runtime import get_runtime
+
+TODAY = "2026-12-03"
+
+
+def ask(message, audience="QUALITY", history=None):
+    return chat({"thread_id": "t-1", "audience": audience, "scope": {"type": "GENERAL"}, "message": message,
+                 "history": history or [], "context": {}, "page": "/quality/dashboard", "today": TODAY})
+
+
+@pytest.fixture
+def fake_llm(monkeypatch):
+    """generate(task, ...) -> plans[task] or the answer; records every call."""
+    calls = []
+
+    def install(plan=None, answers=("확인했어요.",)):
+        answers = list(answers)
+
+        def fake(task, instruction, facts, schema):
+            calls.append((task, instruction, facts))
+            if task == "chat_plan":
+                return plan or {"calls": [], "more": False}
+            if task == "chat_tool":
+                return {"tool": "none"}
+            return {"answer": answers.pop(0) if len(answers) > 1 else answers[0], "in_scope": True}
+        monkeypatch.setattr(llm, "model_name", lambda: "fake:model")
+        monkeypatch.setattr(llm, "generate", fake)
+        return calls
+    return install
+
+
+def test_rma_number_is_looked_up_without_the_planner(fake_llm):
+    """Production-style question on the general screen: "RMA-07436 원인 뭐였어?" had no data before (the planner even
+    skipped it). The number is looked up directly; the QA decision is a fact and the RMA is evidence."""
+    calls = fake_llm(answers=("RMA-07436은 디스미어 부족으로 판정됐어요.",))
+    out = ask("rma7436 원인 뭐였어?")
+    assert out["status"] == "ANSWERED" and out["intent"] == "LOOKUP_RMA_INFO"
+    facts = next(f for t, _, f in calls if t == "chat")["데이터"]["데이터 조회"][0]
+    assert facts["RMA"] == "RMA-07436" and facts["QA 판정 원인"] == "디스미어 부족" and facts["판정일"] <= TODAY
+    assert out["evidence"][0]["rma_id"] == "RMA-07436"
+    assert not any(t == "chat_plan" for t, _, _ in calls)
+
+
+def test_cs_rma_lookup_has_no_cause_or_lot():
+    out = chat_agent.rma_info("RMA-07436", get_runtime(), date.fromisoformat(TODAY), cs=True)
+    assert "QA 판정 원인" not in out["facts"] and "Lot" not in out["facts"]
+    assert "디스미어" not in out["evidence"][0]["label"]
+
+
+def test_unknown_or_future_rma_says_so():
+    rt, today = get_runtime(), date.fromisoformat(TODAY)
+    assert "등록된 반품이 아니" in chat_agent.rma_info("RMA-99999", rt, today, False)["facts"]["결과"]
+    later = rt.conn.execute("select rma_id from rma_claim where opened_at > ? order by opened_at limit 1",
+                            (f"{TODAY}T23:59:59+09:00",)).fetchone()
+    if later:
+        assert "이후 접수" in chat_agent.rma_info(later[0], rt, today, False)["facts"]["결과"]
+
+
+def test_count_question_is_answered_with_counts_not_a_screen_command(fake_llm):
+    """"이번 달 쇼트 불량 몇 건이야?" was taken by the screen-command rules ("대시보드에 적용했습니다", no number)."""
+    plan = {"calls": [{"tool": "returns_stats", "date_from": "2026-12-01", "date_to": TODAY, "group_by": "none",
+                       "symptom": "쇼트"}], "more": False}
+    calls = fake_llm(plan, answers=("이번 달 쇼트 반품은 49건이에요.",))
+    out = ask("이번 달 쇼트 불량 몇 건이야?")
+    assert out["intent"] == "LOOKUP_RETURNS_STATS" and not out["actions"]
+    stats = next(f for t, _, f in calls if t == "chat")["데이터"]["데이터 조회"][0]
+    assert stats["조건"] == "증상 쇼트" and stats["기간"].startswith("2026-12-01 ~ 2026-12-03")
+    rt = get_runtime()
+    rows = rt.store(f"{TODAY}T23:59:59+09:00").returns_between("2026-12-01T00:00:00+09:00", f"{TODAY}T23:59:59+09:00")
+    assert stats["반품 건수"] == f"{len({r['rma_id'] for r in rows if r['symptom'] == 'ELEC02'})}건"
+    assert all(e["type"] == "RMA" for e in out["evidence"])   # no unrelated standards as evidence
+
+
+def test_stats_never_count_the_future_and_cs_gets_no_causes():
+    rt, today = get_runtime(), date.fromisoformat(TODAY)
+    out = chat_agent.returns_stats({"date_from": "2026-12-01", "date_to": "2026-12-31", "group_by": "cause"}, rt, today, cs=True)
+    assert out["facts"]["기간"].startswith("2026-12-01 ~ 2026-12-03")
+    assert "판정 원인별 상위" not in out["facts"] and "증상별 상위" in out["facts"]
+    q = chat_agent.returns_stats({"date_from": "2026-11-01", "date_to": "2026-11-30", "group_by": "cause"}, rt, today, cs=False)
+    assert q["facts"]["판정 원인별 상위"] and q["facts"]["하루 평균"].endswith("건")
+
+
+def test_planner_is_not_needed_for_screen_commands():
+    assert chat_agent.is_data_question("지난달보다 이번 달 반품 늘었어?")
+    assert not chat_agent.is_data_question("이번 달 쇼트 불량 목록 보여줘")
+
+
+def test_rejected_answer_is_rewritten_once(fake_llm):
+    """An invented figure used to turn the whole answer into the template; one rewrite, told what was wrong, first."""
+    calls = fake_llm(answers=("RMA-07436은 원인 판정이 777번 바뀌었어요.", "RMA-07436은 디스미어 부족으로 판정됐어요."))
+    out = ask("RMA-07436 원인 뭐였어?")
+    assert out["status"] == "ANSWERED" and "LLM_REWRITTEN" in out["warnings"]
+    retry = [i for t, i, _ in calls if t == "chat"][1]
+    assert "데이터에 없는 값(777)" in retry
+
+
+def test_still_invented_after_the_rewrite_is_the_template(fake_llm):
+    fake_llm(answers=("RMA-07436은 원인 판정이 777번 바뀌었어요.",))
+    out = ask("RMA-07436 원인 뭐였어?")
+    assert out["status"] == "FALLBACK" and "RMA-07436" in out["answer"] and "디스미어 부족" in out["answer"]
