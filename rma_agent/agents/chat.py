@@ -18,6 +18,7 @@ CS: cause, equipment, process and Lot details are never used, even if present in
 import json
 import logging
 import os
+import re
 import time
 from datetime import date
 
@@ -116,6 +117,65 @@ def intent_of(message):
     if any(w.replace(" ", "") in compact for w in HELP_WORDS):
         return "HELP"
     return "OTHER"
+
+
+def _clarify(message, scope_type, cs):
+    """Return a clarifying question + clickable suggestions when a request is genuinely ambiguous."""
+    t = message.strip().lower()
+    has_rma_id = bool(re.search(r"\bRMA-\d{4,6}\b", message.upper()))
+    has_specific = (
+        has_rma_id
+        or bool(re.search(r"PCB-[A-Z0-9]+-[A-Z0-9]+|LT-\d+", message.upper()))
+        or any(w in t for w in ("쇼트", "오픈", "단선", "박리", "납땜", "스크래치", "에칭", "도금", "드릴", "심각도", "경과", "회신 전", "미회신", "지난달", "이번 달", "지난주", "오늘", "어제", "최근"))
+    )
+
+    # 1) 보고서 종류가 모호한 경우 (단건 vs 패턴)
+    if not cs and "보고서" in t and not any(w in t for w in ("단건", "패턴", "이 rma", "rma")) and not has_rma_id:
+        return {
+            "answer": "어떤 보고서를 열어드릴까요? 단건 RMA 보고서와 불량 패턴 보고서 중 선택해 주세요.",
+            "suggestions": [
+                {"task": "ask", "label": "RMA 단건 보고서 열어줘"},
+                {"task": "ask", "label": "불량 패턴 보고서 열어줘"},
+            ],
+        }
+
+    # 2) GENERAL 화면에서 대상 RMA 없이 원인/분석을 묻는 경우
+    if scope_type == "GENERAL" and not has_specific:
+        if any(w in t for w in ("원인 알려", "원인이 뭐", "분석 결과", "왜 불량", "유사 사례", "회신 초안")):
+            return {
+                "answer": "어느 반품 건을 기준으로 확인해 드릴까요? RMA 번호(예: RMA-08927)를 알려주시거나 아래에서 바로 선택해 주세요.",
+                "suggestions": (
+                    [
+                        {"task": "ask", "label": "회신 전 RMA 목록 보여줘"},
+                        {"task": "ask", "label": "경과일 5일 초과 RMA 보여줘"},
+                        {"task": "ask", "label": "새 반품 접수 화면 열어줘"},
+                    ]
+                    if cs
+                    else [
+                        {"task": "ask", "label": "원인 판정 화면 열어줘"},
+                        {"task": "ask", "label": "최근 30일 불량 패턴 분석 보여줘"},
+                        {"task": "ask", "label": "심각도 8 이상 RMA 목록 보여줘"},
+                    ]
+                ),
+            }
+        if re.fullmatch(r"(이거|저거|그거|뭐야|어떻게 해|확인해줘|보여줘|정리해줘|알려줘)[?!.\s]*", t):
+            return {
+                "answer": "무엇을 확인해 드릴까요? 원하시는 작업을 아래에서 고르시거나 RMA 번호·조건을 함께 말씀해 주세요.",
+                "suggestions": (
+                    [
+                        {"task": "ask", "label": "회신 전 RMA 목록 보여줘"},
+                        {"task": "ask", "label": "고객대응 대시보드 열어줘"},
+                        {"task": "ask", "label": "새 반품 접수 화면 열어줘"},
+                    ]
+                    if cs
+                    else [
+                        {"task": "ask", "label": "원인 판정 화면 열어줘"},
+                        {"task": "ask", "label": "최근 30일 불량 패턴 분석 보여줘"},
+                        {"task": "ask", "label": "알림 및 재발 관리 화면 열어줘"},
+                    ]
+                ),
+            }
+    return None
 
 
 def _help_answer(scope_type, cs):
@@ -437,11 +497,19 @@ def chat(request):
     if intent == "HELP":
         return {**reply, "status": "ANSWERED", "answer": _help_answer(scope_type, cs), "model_version": CHAT_VERSION,
                 "elapsed_ms": _ms(started)}
-    if scope_type == "GENERAL":  # a screen command ("지난달 납땜 불량 보여줘"): period and filters only, no LLM
-        command = ui_actions.plan(message, request.get("page"), audience, _today(request))
-        if command:
-            return {**reply, "intent": "NAVIGATE", "status": "ANSWERED", "answer": command["answer"],
-                    "actions": command["actions"], "model_version": CHAT_VERSION, "elapsed_ms": _ms(started)}
+
+    # 모호한 보고서 요청("보고서 만들어줘"처럼 단건/패턴이 불분명할 때)은 바로 이동하지 않고 한 번 더 물어봄
+    clarification = _clarify(message, scope_type, cs)
+    if clarification:
+        return {**reply, "intent": "CLARIFY", "status": "ANSWERED",
+                "answer": clarification["answer"], "suggestions": clarification["suggestions"],
+                "model_version": CHAT_VERSION, "elapsed_ms": _ms(started)}
+
+    # 모든 페이지(GENERAL·RMA·PATTERN)에서 화면 이동·필터 조작 명령을 지원
+    command = ui_actions.plan(message, request.get("page"), audience, _today(request))
+    if command:
+        return {**reply, "intent": "NAVIGATE", "status": "ANSWERED", "answer": command["answer"],
+                "actions": command["actions"], "model_version": CHAT_VERSION, "elapsed_ms": _ms(started)}
     if scope_type == "RMA":
         rma, analysis = context.get("rma") or {}, context.get("analysis")
         if not analysis and intent in NEEDS_ANALYSIS:
