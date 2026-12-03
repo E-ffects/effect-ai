@@ -105,3 +105,15 @@ def test_still_invented_after_the_rewrite_is_the_template(fake_llm):
     fake_llm(answers=("RMA-07436은 원인 판정이 777번 바뀌었어요.",))
     out = ask("RMA-07436 원인 뭐였어?")
     assert out["status"] == "FALLBACK" and "RMA-07436" in out["answer"] and "디스미어 부족" in out["answer"]
+
+
+@pytest.mark.parametrize("audience", ["QUALITY", "CS"])
+def test_greeting_on_the_general_screen_fits_the_role(audience):
+    """Production 2026-12-03: "안녕" as CS got the QUALITY guide (cause standards, pattern screens) and a sentence about
+    not dumping the database."""
+    out = ask("안녕", audience=audience)
+    assert out["intent"] == "HELP" and out["answer"].startswith("안녕하세요!")
+    assert "데이터베이스" not in out["answer"] and "데이터 전체" not in out["answer"]
+    if audience == "CS":
+        assert "원인" not in out["answer"] and "패턴" not in out["answer"]
+    assert "데이터 전체" in ask("데이터베이스 자료 줘", audience=audience)["answer"]
