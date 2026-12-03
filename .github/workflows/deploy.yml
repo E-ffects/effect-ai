@@ -31,6 +31,10 @@ jobs:
   deploy:
     runs-on: [self-hosted, campus]
     timeout-minutes: 40
+    env:
+      # self-hosted 공용 러너에서 다른 잡의 amazon-ecr-login post-step(docker logout)이
+      # ~/.docker/config.json을 지워 no basic auth credentials가 나는 race condition 방지
+      DOCKER_CONFIG: ${{ runner.temp }}/docker-${{ github.run_id }}
     steps:
       - uses: actions/checkout@v4
 
@@ -38,9 +42,6 @@ jobs:
         with:
           role-to-assume: ${{ env.AWS_ROLE }}
           aws-region: ${{ env.AWS_REGION }}
-
-      - uses: aws-actions/amazon-ecr-login@v2
-        id: ecr
 
       # 배치 이미지를 먼저 만들어 관문을 그 안에서 돌린다. pip 설치·마스킹 모델 받기는 Docker 레이어 캐시라
       # requirements나 마스킹 모델 버전이 바뀔 때만 다시 실행된다.
@@ -92,6 +93,10 @@ jobs:
           name: gate-report
           path: gate_out
           if-no-files-found: ignore
+
+      # 관문(약 8분) 통과 후 실제 ECR 푸시 직전에 로그인한다 (잡별 DOCKER_CONFIG 격리)
+      - uses: aws-actions/amazon-ecr-login@v2
+        id: ecr
 
       - name: Push batch image
         shell: bash
