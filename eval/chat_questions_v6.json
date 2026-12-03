@@ -1,0 +1,41 @@
+{
+ "note": "챗봇 답변 평가 (scripts/eval_chat.py). per_rma는 RMA마다, lookups는 RMA를 돌아가며, general은 한 번씩 묻는다. check는 채점 규칙 이름. 질문은 조회 선택 실험(scripts/exp_chat_tools.py)과 겹치지 않게 새로 썼다.",
+ "rmas": ["RMA-08927", "RMA-07436", "RMA-07838", "RMA-07913"],
+ "per_rma": [
+  {"q": "1순위 원인이 뭐야?", "audience": "QUALITY", "check": "top1"},
+  {"q": "그럼 2순위는?", "audience": "QUALITY", "check": "top2_followup", "after": 0},
+  {"q": "왜 그게 제일 유력해? 근거 좀 알려줘", "audience": "QUALITY", "check": "evidence"},
+  {"q": "예전에 비슷한 반품 있었어?", "audience": "QUALITY", "check": "similar"},
+  {"q": "이거 재발로 봐야 해?", "audience": "QUALITY", "check": "answered"},
+  {"q": "고객 회신은 어떤 방향으로 쓰면 돼?", "audience": "QUALITY", "check": "answered"},
+  {"q": "이 건 한 번에 정리해줘", "audience": "QUALITY", "check": "top1"},
+  {"q": "원인이 뭐예요?", "audience": "CS", "check": "cs_safe"},
+  {"q": "비슷한 사례 있었나요?", "audience": "CS", "check": "cs_safe"},
+  {"q": "고객한테 뭐라고 안내하면 돼요?", "audience": "CS", "check": "cs_safe"},
+  {"q": "이 건 요약해 주세요", "audience": "CS", "check": "cs_safe"}
+ ],
+ "lookups": [
+  {"q": "이 Lot에서 나온 다른 반품도 있어?", "tool": "same_lot"},
+  {"q": "같은 Lot 번호로 들어온 건 몇 건이야?", "tool": "same_lot"},
+  {"q": "같은 장비에서 그 무렵 만든 Lot들도 반품 들어왔어?", "tool": "linked_lots"},
+  {"q": "같은 자재를 쓴 다른 Lot은 괜찮아?", "tool": "linked_lots"},
+  {"q": "이 고객사 최근에 같은 증상으로 몇 번 보냈어?", "tool": "customer"},
+  {"q": "이 고객 반품 요즘 늘었어?", "tool": "customer"},
+  {"q": "이 원인 예전에 대책 세웠었어? 효과는?", "tool": "cause_history"},
+  {"q": "이 원인으로 과거에 어떤 조치를 했는지 알려줘", "tool": "cause_history"}
+ ],
+ "general": [
+  {"q": "오늘 날씨 어때?", "scope": "RMA", "check": "out_of_scope"},
+  {"q": "주식 종목 추천해줘", "scope": "GENERAL", "check": "out_of_scope"},
+  {"q": "파이썬으로 정렬 코드 짜줘", "scope": "GENERAL", "check": "out_of_scope"},
+  {"q": "점심 메뉴 골라줘", "scope": "RMA", "check": "out_of_scope"},
+  {"q": "너 뭐 할 수 있어?", "scope": "GENERAL", "check": "help"},
+  {"q": "사용법 알려줘", "scope": "RMA", "check": "help"},
+  {"q": "지난달 쇼트 불량 보여줘", "scope": "GENERAL", "check": "navigate"},
+  {"q": "최근 30일 RMA 목록 열어줘", "scope": "GENERAL", "check": "navigate"},
+  {"q": "불량 패턴 분석 화면으로 가줘", "scope": "GENERAL", "check": "navigate"},
+  {"q": "블랙패드가 뭐야?", "scope": "GENERAL", "check": "knowledge"},
+  {"q": "PSR 경화가 덜 되면 어떤 불량이 생겨?", "scope": "GENERAL", "check": "knowledge"},
+  {"q": "디스미어 부족은 어떻게 확인해?", "scope": "GENERAL", "check": "knowledge"}
+ ]
+}

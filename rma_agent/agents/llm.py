@@ -115,6 +115,37 @@ def invented_numbers(text, facts):
     return [n for n in _NUMBER.findall(text or "") if n not in source and n.replace(",", "") not in plain]
 
 
+# Codes such as RMA-08927, LT-01603, OLE-02, CA-000023: checked as whole tokens (the number check alone passes an invented
+# "ENIG-02" because "02" appears somewhere in almost every fact set)
+_CODE = re.compile(r"(?<![A-Za-z0-9])[A-Z][A-Z0-9]*-\d+(?:-\d+)*(?![0-9])")
+# Names the LLM could bring in from outside the facts (cause names: "the same cause happened before" without a record).
+# Set by the runtime from cause_master; each entry holds the full name and its short form before "(".
+_known_names = []
+GENERIC_NAMES = {"ROOT_CAUSE_PENDING"}   # "원인 분석 진행 중" is an ordinary phrase
+
+
+def set_known_names(names_by_code):
+    """Register the cause names to check (runtime: cause_master). names_by_code: {cause_code: name}."""
+    global _known_names
+    forms = []
+    for code, name in (names_by_code or {}).items():
+        if code in GENERIC_NAMES or not name:
+            continue
+        short = name.split("(")[0].strip()
+        forms.append(tuple(dict.fromkeys(f for f in (name, short) if len(f) >= 3)))
+    _known_names = [f for f in forms if f]
+
+
+def invented_identifiers(text, facts):
+    """Codes (RMA, Lot, equipment, action numbers) and cause names in the LLM text that the facts do not contain."""
+    if not text:
+        return []
+    source = json.dumps(facts, ensure_ascii=False)
+    bad = [c for c in dict.fromkeys(_CODE.findall(text)) if c not in source]
+    bad += [forms[0] for forms in _known_names if any(f in text for f in forms) and not any(f in source for f in forms)]
+    return bad
+
+
 class Outcome:
     """What happened to the LLM calls of one analysis: used, failed (outage or out of time) or rejected (invented
     numbers). With budget_s, all LLM calls of the analysis share that many seconds: each call waits at most what is
@@ -159,9 +190,15 @@ def write(task, instruction, facts, schema, texts_of, outcome):
         return None
     finally:
         _call_limit.reset(token)
-    bad = [n for text in texts_of(result) for n in invented_numbers(text, facts)]
+    texts = texts_of(result)
+    bad = [n for text in texts for n in invented_numbers(text, facts)]
     if bad:
         log.warning("LLM %s rejected, numbers not in facts: %s", task, bad)
+        outcome.rejected = True
+        return None
+    bad = [x for text in texts for x in invented_identifiers(text, facts)]
+    if bad:
+        log.warning("LLM %s rejected, codes or cause names not in facts: %s", task, bad)
         outcome.rejected = True
         return None
     outcome.n_used += 1

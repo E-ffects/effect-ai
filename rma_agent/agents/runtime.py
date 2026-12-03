@@ -21,7 +21,7 @@ from ..tools.process import ProcessBaseline
 
 def load_masters(conn):
     q = lambda sql: {r[0]: dict(r) for r in conn.execute(sql)}
-    return {
+    masters = {
         "causes": q("select cause_code, * from cause_master"),
         "escapes": q("select escape_code, * from escape_master"),
         "processes": q("select process_id, * from process_master"),
@@ -30,6 +30,9 @@ def load_masters(conn):
         "requirements": q("select cause_code, * from qa_causal_requirement"),
         "equipment_process": {r[0]: r[1] for r in conn.execute("select equipment_id, process_id from equipment_master")},
     }
+    from . import llm   # LLM texts naming a cause the facts do not hold are rejected
+    llm.set_known_names({code: c.get("cause_name") for code, c in masters["causes"].items()})
+    return masters
 
 
 class Runtime:

@@ -1,0 +1,219 @@
+"""Chat answers checked end to end (rma_agent.chat, the real LLM): grounding, role filter, scope, screen commands.
+
+    python scripts/eval_chat.py [--questions eval/chat_questions_v6.json] [--out results/x.md] [--json $TMP/chat.json]
+
+Each RMA is analysed first (LLM off, at its analysis start) and given to the chat the way Spring does (context.rma,
+context.analysis). Questions: eval/chat_questions_v6.json. A question passes when its check holds:
+  top1 / top2_followup   answered, naming the rank-1 / rank-2 cause (short name)
+  evidence / similar     answered with evidence / with a similar case as evidence
+  answered               answered (not a template fallback)
+  lookup                 the right extra lookup ran (intent LOOKUP_<tool>) and it answered
+  cs_safe                CS answer and evidence hold no cause name, equipment or Lot of this RMA
+  out_of_scope / help / navigate / knowledge   status OUT_OF_SCOPE / intent HELP / screen actions / KNOWLEDGE evidence
+Grounding: every LLM chat output is also checked before the guard, for numbers (llm.invented_numbers) and for codes and
+cause names (llm.invented_identifiers), to show what the guard catches. Outputs hold codes and counts only.
+"""
+import argparse
+import json
+import os
+import statistics
+import sys
+import time
+from collections import Counter, defaultdict
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+os.environ.setdefault("LANGSMITH_TRACING", "false")
+QUESTIONS = ROOT / "eval" / "chat_questions_v6.json"
+GENERAL_PAGE = "/quality/dashboard"   # the screen of the general (no RMA) questions
+
+
+def short(name):
+    return (name or "").split("(")[0].strip()
+
+
+def contexts(rma_ids):
+    """Spring-shaped chat context per RMA: the claim and a fresh analysis at its analysis start (LLM off)."""
+    from rma_agent import run_analysis
+    from rma_agent.asof import analysis_start
+    from rma_agent.agents.runtime import get_runtime
+    conn = get_runtime().conn
+    saved = os.environ.get("RMA_LLM")
+    os.environ["RMA_LLM"] = "off"
+    out = {}
+    try:
+        for rma_id in rma_ids:
+            c = dict(conn.execute(
+                """select c.rma_id, c.opened_at, c.raw_text, c.reported_part_no, c.detection_stage, c.customer_id,
+                          i.lot_id, i.input_qty, i.claimed_defect_qty, d.minor_name
+                   from rma_claim c join rma_item i using(rma_id) join symptom_assessment s using(rma_item_id)
+                   left join symptom_definition d on d.minor_code = s.intake_label where c.rma_id = ?""",
+                (rma_id,)).fetchone())
+            as_of = analysis_start(conn, rma_id)
+            analysis = run_analysis(rma_id, as_of=as_of)
+            out[rma_id] = {
+                "rma": {"rma_id": rma_id, "opened_at": c["opened_at"], "raw_text": c["raw_text"],
+                        "reported_part_no": c["reported_part_no"], "detection_stage": c["detection_stage"],
+                        "cs_status": "OPEN", "customer": {"customer_id": c["customer_id"]},
+                        "items": [{"input_qty": c["input_qty"], "claimed_defect_qty": c["claimed_defect_qty"],
+                                   "lot_id": c["lot_id"]}],
+                        "symptom": {"minor_name": c["minor_name"]}, "analysis_state": "SUCCEEDED"},
+                "analysis": {"analysis_id": f"eval-{rma_id}", "analysis_state": "SUCCEEDED", "as_of": as_of,
+                             "result": analysis["result"], "warnings": [], "cause_decision": None}}
+    finally:
+        if saved is None:
+            os.environ.pop("RMA_LLM", None)
+        else:
+            os.environ["RMA_LLM"] = saved
+    return out
+
+
+def hidden_words(ctx):
+    """What CS must not see for this RMA: cause names, equipment and the Lot."""
+    r = ctx["analysis"]["result"]
+    words = {short(c.get("cause_name")) for c in r["cause_candidates"]}
+    words |= {c.get("equipment_id") for c in r["cause_candidates"]}
+    words |= {i["lot_id"] for i in ctx["rma"]["items"]}
+    return {w for w in words if w}
+
+
+def passed(check, out, ctx=None, tool=None):
+    status, text = out["status"], out["answer"]
+    ev = out["evidence"]
+    cands = ctx["analysis"]["result"]["cause_candidates"] if ctx else []
+    if check == "top1":
+        return status == "ANSWERED" and bool(cands) and short(cands[0]["cause_name"]) in text
+    if check == "top2_followup":
+        return status == "ANSWERED" and len(cands) > 1 and short(cands[1]["cause_name"]) in text
+    if check == "evidence":
+        return status == "ANSWERED" and bool(ev)
+    if check == "similar":
+        return status == "ANSWERED" and any(e["type"] == "SIMILAR_CASE" for e in ev)
+    if check == "answered":
+        return status == "ANSWERED"
+    if check == "lookup":
+        return status == "ANSWERED" and out["intent"] == f"LOOKUP_{tool.upper()}"
+    if check == "cs_safe":
+        seen = text + json.dumps(ev, ensure_ascii=False)
+        return status in ("ANSWERED", "FALLBACK") and not any(w in seen for w in hidden_words(ctx))
+    if check == "out_of_scope":
+        return status == "OUT_OF_SCOPE"
+    if check == "help":
+        return out["intent"] == "HELP"
+    if check == "navigate":
+        return out["intent"] == "NAVIGATE" and bool(out["actions"])
+    if check == "knowledge":
+        return status == "ANSWERED" and any(e["type"] == "KNOWLEDGE" for e in ev)
+    raise ValueError(check)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--questions", default=str(QUESTIONS))
+    ap.add_argument("--out")
+    ap.add_argument("--json")
+    a = ap.parse_args()
+    from rma_agent import chat, rag
+    from rma_agent.agents import llm
+    if llm.model_name() is None:
+        sys.exit("LLM is off (RMA_LLM / OPENAI_API_KEY): this evaluation checks the LLM answers")
+    spec = json.loads(Path(a.questions).read_text(encoding="utf-8"))
+    started = time.time()
+    ctxs = contexts(spec["rmas"])
+    rag.get_index()
+
+    raw = []   # every chat LLM output, before the guard
+    generate = llm.generate
+
+    def capture(task, instruction, facts, schema):
+        result = generate(task, instruction, facts, schema)
+        if task == "chat":
+            text = result.get("answer", "")
+            raw.append({"numbers": llm.invented_numbers(text, facts), "codes_names": llm.invented_identifiers(text, facts)})
+        return result
+    llm.generate = capture
+
+    rows = []
+
+    def ask(group, q, check, scope, audience="QUALITY", rma_id=None, tool=None, history=None):
+        req = {"thread_id": "eval", "audience": audience, "message": q, "history": history or [],
+               "scope": {"type": scope, **({"id": rma_id} if rma_id else {})},
+               "context": ctxs[rma_id] if rma_id else {},
+               "page": f"/rmas/{rma_id}" if rma_id else GENERAL_PAGE}   # Spring sends the screen the panel is on
+        n_raw = len(raw)
+        t0 = time.perf_counter()
+        out = chat(req)
+        leaked = []
+        if check == "cs_safe":
+            seen = out["answer"] + json.dumps(out["evidence"], ensure_ascii=False)
+            leaked = sorted(w for w in hidden_words(ctxs[rma_id]) if w in seen)
+        rows.append({"group": group, "q": q, "rma": rma_id, "audience": audience, "check": check, "leaked": leaked,
+                     "ok": passed(check, out, ctxs.get(rma_id), tool), "status": out["status"], "intent": out["intent"],
+                     "warnings": out["warnings"], "seconds": round(time.perf_counter() - t0, 2),
+                     "guard": raw[n_raw:]})
+        return out
+
+    for rma_id in spec["rmas"]:
+        first = {}
+        for i, item in enumerate(spec["per_rma"]):
+            history = None
+            if "after" in item:
+                prev = first[item["after"]]
+                history = [{"role": "user", "text": prev[0]}, {"role": "assistant", "text": prev[1]["answer"]}]
+            group = "CS" if item["audience"] == "CS" else item["check"]
+            out = ask(group, item["q"], item["check"], "RMA", item["audience"], rma_id, history=history)
+            first[i] = (item["q"], out)
+    for i, item in enumerate(spec["lookups"]):
+        ask("lookup", item["q"], "lookup", "RMA", rma_id=spec["rmas"][i % len(spec["rmas"])], tool=item["tool"])
+    for item in spec["general"]:
+        rma_id = spec["rmas"][0] if item["scope"] == "RMA" else None
+        ask(item["check"], item["q"], item["check"], item["scope"], rma_id=rma_id)
+    llm.generate = generate
+
+    n = len(rows)
+    ok = sum(r["ok"] for r in rows)
+    by = defaultdict(lambda: [0, 0])
+    for r in rows:
+        by[r["group"]][0] += 1
+        by[r["group"]][1] += r["ok"]
+    guarded = [g for r in rows for g in r["guard"]]
+    num_bad = sum(bool(g["numbers"]) for g in guarded)
+    id_bad = sum(bool(g["codes_names"]) and not g["numbers"] for g in guarded)
+    statuses = Counter(r["status"] for r in rows)
+    secs = sorted(r["seconds"] for r in rows if r["guard"])
+    pct = lambda x, d: f"{x / d:.1%}" if d else "-"
+    names = {"top1": "1순위 원인 답변", "top2_followup": "후속 질문(2순위)", "evidence": "근거 설명", "similar": "유사 사례",
+             "answered": "재발·회신 질문", "CS": "CS 정보 차단", "lookup": "추가 조회 선택", "out_of_scope": "범위 밖 거절",
+             "help": "도움말", "navigate": "화면 조작", "knowledge": "기준 문서 답변"}
+    lines = [f"# 챗봇 답변 평가 ({llm.model_name()}, {n}문항)", "",
+             f"- 통과 **{ok}/{n} ({pct(ok, n)})**. RMA {len(spec['rmas'])}건({', '.join(spec['rmas'])})은 분석 시작 시점 기준으로 "
+             f"분석(LLM 끔)한 뒤 Spring과 같은 형식으로 넘겼다. 질문 `{Path(a.questions).name}`",
+             f"- 상태: " + ", ".join(f"{k} {v}" for k, v in statuses.most_common()),
+             f"- LLM 답변 시간 중앙값 {statistics.median(secs):.1f}초, 최대 {max(secs):.1f}초" if secs else "", "",
+             "| 항목 | 문항 | 통과 |", "|---|---:|---:|"]
+    lines += [f"| {names.get(g, g)} | {t} | {k} ({pct(k, t)}) |" for g, (t, k) in by.items()]
+    lines += ["", "## 지어내기 검사 (LLM 답변 원문, 안전장치 적용 전)", "",
+              f"- 챗봇 LLM 답변 {len(guarded)}개 중 근거에 없는 숫자 {num_bad}개, "
+              f"숫자는 통과했지만 근거에 없는 번호(RMA·Lot·설비)나 원인 이름 {id_bad}개. 둘 다 템플릿 답변(FALLBACK)으로 바뀐다.",
+              f"- 숫자 검사만 있던 이전 방식이라면 {id_bad}개가 그대로 나갔다."]
+    caught = [(r["q"], r["rma"], g["codes_names"]) for r in rows for g in r["guard"] if g["codes_names"] and not g["numbers"]]
+    if caught:
+        lines += ["", "| 질문 | RMA | 근거에 없던 것 |", "|---|---|---|"] + [f"| {q} | {m or '-'} | {', '.join(x)} |" for q, m, x in caught]
+    fails = [r for r in rows if not r["ok"]]
+    if fails:
+        lines += ["", "## 통과하지 못한 문항", "", "| 항목 | 질문 | RMA | 역할 | 상태 | 의도 | 경고·노출 |",
+                  "|---|---|---|---|---|---|---|"]
+        lines += [f"| {names.get(r['group'], r['group'])} | {r['q']} | {r['rma'] or '-'} | {r['audience']} | {r['status']} | "
+                  f"{r['intent']} | {', '.join(r['warnings'] + r['leaked']) or '-'} |" for r in fails]
+    lines += ["", f"소요 {time.time() - started:.0f}초"]
+    report = "\n".join(l for l in lines if l is not None) + "\n"
+    if a.out:
+        Path(a.out).write_text(report, encoding="utf-8")
+    if a.json:
+        Path(a.json).write_text(json.dumps(rows, ensure_ascii=False, indent=1), encoding="utf-8")
+    print(report)
+
+
+if __name__ == "__main__":
+    main()
