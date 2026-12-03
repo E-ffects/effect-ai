@@ -1,4 +1,4 @@
-# MLOps 배치 작업 (AI 담당 몫) — 2026-12-02
+# MLOps 배치 작업 (AI 담당 몫) — 2026-12-02, 12-03 갱신
 
 인프라 요청 `MLOps AI 작업 명세`(12/2)에 대한 AI 쪽 구현과 답이다. **AI는 실행 가능한 스크립트와 입출력 규약을, 인프라는 클러스터·CI 실행을 맡는다.** 백엔드 작업(피드백 뷰·품질 지표·LangSmith 피드백 전송)은 범위 밖이고, 백엔드가 맞출 규약만 6장에 적는다.
 
@@ -23,7 +23,7 @@
 | 작업 | 명령 | verdict | 소요 | 최대 메모리 |
 |---|---|---|---:|---:|
 | T2 재학습 | `python scripts/retrain.py --until 2026-12-01 --out-dir /out` | `REPLACE` / `KEEP` | 188초 | 534 MB |
-| T3 회귀 평가 관문 | `python scripts/eval_gate.py --db <스냅숏> --out-dir /out` | `PASS` / `FAIL`(종료 2) | 209초 | 851 MB |
+| T3 회귀 평가 관문 | `python scripts/eval_gate.py --db <스냅숏> --out-dir /out` | `PASS` / `FAIL`(종료 2) | 209초 (CI 첫 실행 416초) | 851 MB |
 | T4 분포 변화 | `python scripts/drift_report.py --week 2026-11-23 --out-dir /out` | `OK` / `WATCH` / `ALERT` | 171초 | 442 MB |
 
 모두 목표(CPU 1, 2Gi, 30분) 안이다. Job 설정 제안: `requests: cpu 1, memory 1Gi`, `limits: memory 2Gi`, `activeDeadlineSeconds: 1800`.
@@ -37,10 +37,19 @@
 
 ### T2. 재학습
 - 산출물: `report.md`, `summary.json`, `cause_ranker_<until>.json`, `similar_<until>.json`.
-- `summary.json.verdict`: 두 모델 중 하나라도 REPLACE면 `REPLACE`. 모델별 판정·수치는 `metrics.cause`, `metrics.similar` (`current`/`candidate`의 cause@1·@3, hit@1·@5, `verdict`, `final_model`, `file`).
+- `summary.json.verdict`: 두 모델 중 하나라도 REPLACE면 `REPLACE`. 모델별 판정·수치는 `metrics.cause`, `metrics.similar` (`current`/`candidate`의 cause@1·@3, hit@1·@5, `verdict`, `reason`, `final_model`, `file`).
+- **판정 기준 (12/3 변경)**: 모델마다 세 가지로 나눈다. 허용폭은 둘 다 0.5%p(약 1,000건의 달별 오차).
+
+| `verdict` | `reason` | 조건 |
+|---|---|---|
+| `REPLACE` | `better` | 1순위 지표(원인@1·Hit@1)가 0.5%p 이상 오르고, 어느 지표도 0.5%p 넘게 떨어지지 않음 |
+| `KEEP` | `same` | 오차 범위(0.5%p 미만 변화). 바꿔도 얻는 것 없이 QA 화면의 순위만 바뀐다 |
+| `KEEP` | `worse` | 어느 지표든 0.5%p 넘게 떨어짐 |
+
+  - 바꾼 이유: 이전 기준(나빠지지만 않으면 REPLACE)에서는 12/3 시험(원인@1 88.7% → 88.8%, +0.1%p)도 REPLACE가 나와 `challenger`가 붙었다. 사람의 교체 판단 기준(0.5%p 이상 개선)과 맞지 않아 코드 판정을 그 기준에 맞췄다. `verdict` 값(REPLACE/KEEP)은 그대로라 MLflow 기록 형식은 바뀌지 않는다.
 - 비교 대상인 "지금 모델"은 configmap의 `RMA_CAUSE_RANKER`·`RMA_SIMILAR_MODEL`이 가리키는 파일이다(없으면 기본 파일).
 - `--apply`는 로컬 전용이다. 클러스터에서는 쓰지 않는다.
-- **승격(시연까지)**: REPLACE면 사람이 리포트를 보고 모델 파일을 `models/`에 추가하고 configmap 경로를 바꾸는 PR을 올린다. 롤백은 configmap을 이전 파일로 되돌린다. 이전 모델 파일은 지우지 않는다.
+- **승격**: REPLACE면 사람이 리포트(MLflow 실행의 `report.md`)를 보고 모델 파일을 `models/`에 추가하고 configmap 경로를 바꾸는 PR을 올린다. 롤백은 configmap을 이전 파일로 되돌린다. 이전 모델 파일은 지우지 않는다.
 
 ### T3. 회귀 평가 관문
 - 기준값: `eval/baseline.json` (구간 2026-10-01 ~ 2026-12-01, 원인 모델 `cause-lr-2026-12-01`). 바꿀 때는 `--write-baseline`으로 다시 재서 PR로 올린다(허용폭은 유지).
@@ -81,7 +90,11 @@
 - `model_versions.similar_model`: 유사 사례 모델 이름. 품질 지표를 모델 버전별로 나눌 때 `cause_ranker`와 같이 쓴다.
 - `/status`의 `tracing`: `{"langsmith": true/false, "project"}`. `false`면 분석의 `langsmith_run_id`가 `null`이라 6장의 피드백을 붙일 수 없다. **운영 AI 서버에 `LANGSMITH_API_KEY`가 있는지 인프라가 확인**한다(키 값은 응답에 나오지 않음).
 
-## 4. T5. 모델 레지스트리 설계 (MLflow, 문서만)
+## 4. T5. 모델 레지스트리 (MLflow)
+
+**지금 구현 (12/3, 인프라: effect-deployment #23·#25·#26)**: 재학습 CronJob이 끝나면 실행 하나를 MLflow 실험 `effect-retrain`에 남긴다(지표, `verdict`·`data_until`·`code_version` 태그, `report.md`·`summary.json`·모델 파일). 모델은 `effect-cause-ranker`, `effect-similar-model`로 버전 등록되고 REPLACE인 후보에 `challenger` 별칭이 붙는다. **AI 서버는 MLflow를 읽지 않는다.** 서버는 이미지 안의 파일을 configmap(`RMA_CAUSE_RANKER`·`RMA_SIMILAR_MODEL`)으로 고르고, 교체는 2장 T2의 PR로 한다. 보는 법은 인프라 문서 `MLOps 기능 정리`(12/3)의 "MLflow 보기".
+
+아래 표와 섀도 평가는 처음 설계다. `champion` 별칭과 서버의 MLflow 읽기, 섀도 평가는 **구현하지 않았다**(운영 데이터가 쌓인 뒤 단계).
 
 | 항목 | 설계 |
 |---|---|
@@ -119,6 +132,7 @@
 | `recurrence_match` | 1 / 0 (QA 재발 판정 = AI `recurrence_check.status`) | 재발 판정 확정 |
 | `classification_match` | 1 / 0 (QA 재분류가 없으면 1) | 원인 승인 |
 
+- 12/3 현재 백엔드가 보내는 키는 `cause_top1_match`, `cause_top3_match`, `recurrence_match` 3개다. `qa_kept_default`·`classification_match`는 아직 안 보낸다. 미리 고른 1순위 때문에 생기는 편향은 일별 집계(`app.ai_quality_daily`)에서 블라인드 표본 도입 뒤에 따로 잰다.
 - `comment`에는 코드만 쓴다. 예: `adopted=DESMEAR_INSUFFICIENT ai_top3=DESMEAR_INSUFFICIENT,HANDLING_SCRATCH,ET_RETEST_MISJUDGE`. 원문·고객사명은 쓰지 않는다.
 - `qa_kept_default`를 따로 두는 이유: 원인 판정 화면이 AI 1순위를 미리 "채택"으로 골라 둔다. 그대로 승인한 건까지 일치로 세면 운영 정확도가 실제보다 높게 나온다. 지표는 `qa_kept_default = 0`인 건(QA가 직접 고른 건)을 따로 본다.
 - **틀린 사례 데이터셋**: `effect-rma-cause-misses`. `cause_top1_match = 0`일 때 백엔드가 예제를 하나 추가한다.

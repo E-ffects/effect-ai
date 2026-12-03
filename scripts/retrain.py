@@ -1,4 +1,4 @@
-"""Monthly retraining of the two learned models, replaced only when the new one is not worse.
+"""Monthly retraining of the two learned models, replaced only when the new one is clearly better.
 
     python scripts/retrain.py [--until 2026-12-01] [--out-dir results/retrain_20261201] [--only cause|similar] [--apply]
 
@@ -10,8 +10,10 @@ Steps (--until U, check month M = the month before U):
 1. Candidate = the same training, on returns opened before M (so M is unseen by it).
 2. Check on M, through the serving code: current model vs candidate (cause@1/@3; similar Hit@1/@5).
    The current model is the served one: RMA_CAUSE_RANKER / RMA_SIMILAR_MODEL (the configmap), else the defaults.
-3. Verdict REPLACE when the candidate loses at most TOLERANCE on every number, else KEEP. The current models were
-   trained up to their own dates: if those are after M's start the current model has seen M, which only favours KEEP.
+3. Verdict, three ways (reason in metrics.<model>.reason): KEEP "worse" when the candidate loses more than TOLERANCE
+   on any number; REPLACE "better" when it also gains at least GAIN on the first number (cause@1 / Hit@1); else KEEP
+   "same" (within noise: a re-ranked model would change QA's screens for nothing). The current models were trained up
+   to their own dates: if those are after M's start the current model has seen M, which only favours KEEP.
 4. Final model = the same training on everything before U, written to --out-dir as cause_ranker_<U>.json and
    similar_<U>.json.
 Outputs (scripts/mlops_common.py): report.md, summary.json (verdict REPLACE if any model is REPLACE, else KEEP; per-model
@@ -42,6 +44,8 @@ from rma_agent.db import connect  # noqa: E402
 from mlops_common import Batch  # noqa: E402
 
 TOLERANCE = 0.005  # 0.5%p: month-to-month noise on ~1,000 returns
+GAIN = 0.005       # the same 0.5%p: a smaller gain on @1 is noise, so the served model stays
+REASONS = {"better": "개선", "same": "동등(오차 범위)", "worse": "하락"}
 FILES = {"cause": "cause_ranker_{}.json", "similar": "similar_{}.json"}
 
 
@@ -91,8 +95,12 @@ def cause_check(conn, model, start, end):
 
 
 def verdict(current, candidate):
-    worse = [k for k in ("@1", "@k") if candidate[k] < current[k] - TOLERANCE]
-    return "KEEP" if worse else "REPLACE"
+    """(REPLACE|KEEP, better|same|worse): replace only a clear gain on @1 with nothing worse beyond noise."""
+    if any(candidate[k] < current[k] - TOLERANCE for k in ("@1", "@k")):
+        return "KEEP", "worse"
+    if candidate["@1"] >= current["@1"] + GAIN - 1e-9:
+        return "REPLACE", "better"
+    return "KEEP", "same"
 
 
 def run(a, b):
@@ -104,9 +112,9 @@ def run(a, b):
         current = json.loads(served("cause").read_text(encoding="utf-8"))
         cand = ranker.train(conn, until=check_from)
         cur_r, cand_r = cause_check(conn, current, check_from, until), cause_check(conn, cand, check_from, until)
-        v = verdict(cur_r, cand_r)
+        v, why = verdict(cur_r, cand_r)
         final = ranker.train(conn, until=until)
-        rows.append(("원인 재정렬", "원인@1 / 원인@3", current, cur_r, cand_r, v, final, "cause"))
+        rows.append(("원인 재정렬", "원인@1 / 원인@3", current, cur_r, cand_r, v, final, "cause", why))
         notes.append(f"원인 재정렬: 규칙 순서만(모델 없음) 원인@1 {cur_r['rule@1']:.1%}")
 
     if a.only in (None, "similar"):
@@ -116,22 +124,23 @@ def run(a, b):
         month = [q for q in qs if q["opened"] >= check_from]
         cand = similar_fit(qs, check_from)
         cur_r, cand_r = similar_check(month, current), similar_check(month, cand)
-        v = verdict(cur_r, cand_r)
+        v, why = verdict(cur_r, cand_r)
         final = similar_fit(qs, until)
-        rows.append(("유사 사례", "Hit@1 / Hit@5", current, cur_r, cand_r, v, final, "similar"))
+        rows.append(("유사 사례", "Hit@1 / Hit@5", current, cur_r, cand_r, v, final, "similar", why))
 
     pct = lambda x: f"{x:.1%}"
     lines = [f"# 모델 재학습 ({until} 기준)", "",
              f"- 확인 구간: {check_from} ~ {until} 접수 반품 (후보는 이 구간을 보지 않고 학습)",
-             f"- 교체 기준: 후보가 모든 지표에서 지금 모델보다 {TOLERANCE:.1%}p 넘게 떨어지지 않으면 교체(REPLACE), 아니면 유지(KEEP)",
+             f"- 교체 기준: 후보가 1순위 지표(원인@1·Hit@1)에서 {GAIN:.1%}p 이상 오르고 어느 지표도 {TOLERANCE:.1%}p 넘게 "
+             "떨어지지 않으면 교체(REPLACE). 오차 범위면 유지(KEEP, 동등), 떨어지면 유지(KEEP, 하락)",
              "", "| 모델 | 지표 | 건수 | 지금 모델 | 후보 | 판정 | 최종 모델 |", "|---|---|---:|---|---|---|---|"]
-    for name, metric, current, cur_r, cand_r, v, final, key in rows:
+    for name, metric, current, cur_r, cand_r, v, final, key, why in rows:
         fname = FILES[key].format(until)
         (b.dir / fname).write_text(json.dumps(final, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
         b.artifacts.append(fname)
         k = "cause@" if key == "cause" else "hit@"
         at = ("1", "3") if key == "cause" else ("1", "5")
-        b.metrics[key] = {"verdict": v, "n": cur_r["n"], "final_model": final["name"], "file": fname,
+        b.metrics[key] = {"verdict": v, "reason": why, "n": cur_r["n"], "final_model": final["name"], "file": fname,
                           "current": {"name": current["name"], k + at[0]: round(cur_r["@1"], 4), k + at[1]: round(cur_r["@k"], 4)},
                           "candidate": {k + at[0]: round(cand_r["@1"], 4), k + at[1]: round(cand_r["@k"], 4)}}
         if key == "cause":
@@ -141,7 +150,7 @@ def run(a, b):
             shutil.copy(b.dir / fname, served(key))
             applied = f" → {served(key).relative_to(ROOT)}에 적용"
         lines.append(f"| {name} | {metric} | {cur_r['n']:,} | {current['name']}: {pct(cur_r['@1'])} / {pct(cur_r['@k'])} | "
-                     f"{pct(cand_r['@1'])} / {pct(cand_r['@k'])} | **{v}** | {final['name']} (`{fname}`){applied} |")
+                     f"{pct(cand_r['@1'])} / {pct(cand_r['@k'])} | **{v}** · {REASONS[why]} | {final['name']} (`{fname}`){applied} |")
         if current["name"][-10:] > check_from:
             notes.append(f"{name}: 지금 모델({current['name']})은 확인 구간까지 학습해 지금 모델에 유리한 비교")
     lines += ["", *[f"- {n}" for n in notes]]
@@ -162,7 +171,7 @@ def main():
     ap.add_argument("--only", choices=["cause", "similar"])
     a = ap.parse_args()
     with Batch("retrain", a.out_dir, data_until=a.until) as b:
-        b.extra["tolerance"] = TOLERANCE
+        b.extra["tolerance"], b.extra["gain"] = TOLERANCE, GAIN
         run(a, b)
     sys.exit(b.exit_code)
 

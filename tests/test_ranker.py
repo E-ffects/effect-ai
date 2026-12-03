@@ -111,14 +111,17 @@ def test_a_missing_model_file_does_not_stop_the_analysis(monkeypatch):
     assert ranker.status() == "cause-lr-2026-12-01" and ranker.problem() is None
 
 
-def test_retrain_replaces_only_when_not_worse():
-    """scripts/retrain.py: the new model replaces the served one only if no number drops more than 0.5%p."""
+def test_retrain_replaces_only_a_clear_gain():
+    """scripts/retrain.py: REPLACE only for +0.5%p on @1 with nothing down more than 0.5%p; noise keeps the served model."""
     import sys
     from pathlib import Path
     pytest.importorskip("sklearn")
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
     import retrain
     cur = {"@1": 0.850, "@k": 0.970}
-    assert retrain.verdict(cur, {"@1": 0.846, "@k": 0.972}) == "REPLACE"  # within noise
-    assert retrain.verdict(cur, {"@1": 0.880, "@k": 0.960}) == "KEEP"  # better @1 but @3 dropped 1%p
+    assert retrain.verdict(cur, {"@1": 0.846, "@k": 0.972}) == ("KEEP", "same")  # within noise
+    assert retrain.verdict(cur, {"@1": 0.851, "@k": 0.970}) == ("KEEP", "same")  # 12/3: 88.7% -> 88.8% kind of gain
+    assert retrain.verdict(cur, {"@1": 0.856, "@k": 0.968}) == ("REPLACE", "better")
+    assert retrain.verdict(cur, {"@1": 0.880, "@k": 0.960}) == ("KEEP", "worse")  # better @1 but @3 dropped 1%p
+    assert retrain.verdict(cur, {"@1": 0.840, "@k": 0.970}) == ("KEEP", "worse")
     assert retrain.month_before("2026-12-01") == "2026-11-01" and retrain.month_before("2027-01-01") == "2026-12-01"
