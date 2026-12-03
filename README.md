@@ -30,9 +30,9 @@ from rma_agent import run_analysis, chat
 run_analysis("RMA-08927")   # 원인 분석. 결과 예시는 samples/RMA-08927.json
 chat({"audience": "QUALITY", "message": "이번 달 반품 몇 건이야?", "scope": {"type": "GENERAL"}, "today": "2026-12-03"})
 ```
-- 챗봇 검색 색인(RAG 벡터)은 첫 질문 때 만들어져 `data/rag/`에 저장된다(OpenAI 임베딩, 몇 분, 다음부터는 바로 읽음). 제출 데이터에는 넣지 않았다.
+- 챗봇 검색 색인(RAG)은 서버가 시작할 때 만든다. 글자 검색은 바로 쓸 수 있고(`/ai/v1/status`의 `rag: lexical`), 벡터는 뒤에서 OpenAI 임베딩으로 만들어 `data/rag/`에 저장한다(노트북에서 약 1분, 끝나면 `rag: hybrid`, 다음 시작부터는 저장된 파일을 바로 읽음). 제출 데이터에는 넣지 않았다.
 
-**4. 배치 작업.** 저장소 루트에서 실행하고, 결과는 `--out-dir`에 `report.md`·`summary.json`으로 남는다. 모두 LLM을 끄고 돈다(비용 0). 운영에서는 k8s CronJob이 같은 명령을 `batch` 이미지(`docker build --target batch .`)로 실행한다. 자세한 내용은 `docs/mlops.md`.
+**4. 배치 작업.** `pip install -r requirements-batch.txt`(scikit-learn)를 더 설치한다. 저장소 루트에서 실행하고, 결과는 `--out-dir`에 `report.md`·`summary.json`으로 남는다. 모두 LLM을 끄고 돈다(비용 0). 운영에서는 k8s CronJob이 같은 명령을 `batch` 이미지(`docker build --target batch .`)로 실행한다. 자세한 내용은 `docs/mlops.md`.
 
 | 작업 | 명령 | 하는 일 |
 |---|---|---|
