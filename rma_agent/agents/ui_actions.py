@@ -264,6 +264,7 @@ ROUTE_INSTRUCTION = """PCB RMA 품질/CS 시스템의 화면 조작 라우터다
    - 사용자 역할에 맞지 않는 화면이나 필터(CS에게 QUALITY 화면·severity·recurrence)는 절대 고르지 말고 mode="none"으로 둔다.
 2. clarify: 화면 작업 요청이지만 대상이 모호해 한 번 더 물어봐야 할 때 (예: "보고서 뽑아줘" → 단건 vs 패턴).
 3. none: 다음의 경우 반드시 mode="none"으로 둔다.
+   - 사용자가 현재 보고 있는 대상("이거", "이거뭔데", "이거 뭐야", "이 건", "이 RMA", "이 패턴")에 대해 묻는 질문은 절대 화면을 이동하지 말고 반드시 mode="none"으로 둔다.
    - "지금 들어온 알림 몇 건이야?", "가장 많은 불량 패턴은?", "요즘 반품 현황 요약해줘", "오늘 할 일 뭐야?"처럼 수치·현황·설명을 묻는 질문 (이건 본 답변 단계에서 실시간 데이터로 답하면서 화면도 같이 띄운다)
    - 현재 RMA/패턴의 원인·근거·유사 사례·회신 초안·처리방안을 묻는 질문
    - 업무와 무관한 잡담"""
@@ -364,11 +365,19 @@ def _validate_llm_route(route, audience):
     return {"actions": [{"type": "navigate", "path": path, "query": query, "summary": summary}], "answer": answer}
 
 
+_DEICTIC_SELF = ("이거", "이건", "이 건", "이게", "이 rma", "이 패턴")
+
+
 def plan_llm(message, page, audience, today, history=None):
     """Rule fast-path first; when no keyword rule hits, use LLM Tool Router (Structured Output) for any natural phrasing."""
     hit = plan(message, page, audience, today)
     if hit:
         return hit
+    # RMA/패턴 상세에서 "이거뭔데"처럼 현재 대상을 묻는 질문은 화면 이동 라우터를 타지 않고 바로 현재 대상 답변으로 보낸다
+    t = message.lower()
+    if page and (page.startswith("/rmas/RMA-") or page == "/quality/patterns"):
+        if any(w in t for w in _DEICTIC_SELF) and not any(w in t for _, words in PAGE_WORDS for w in words):
+            return None
     if llm.model_name() is None:
         return None
     try:
