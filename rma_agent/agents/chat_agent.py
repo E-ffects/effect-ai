@@ -91,6 +91,19 @@ SCREEN_ONLY_FILTERS = ("회신 전", "회신전", "미회신", "회신 완료", 
 COMMAND_WORDS = ("보여줘", "보여 줘", "열어", "띄워", "이동", "가줘", "가 줘", "필터", "적용", "화면으로", "목록")
 
 
+# A screen is changed only when the message says so (agreed with the frontend, 2026-12-03): without one of these the
+# message is a question and gets an answer, never a jump ("이번달반품건수알려줘" was routed to the RMA list by turns).
+# Not "알려줘", "뭐야", "몇 건": those ask for an answer.
+ROUTE_WORDS = ("보여줘", "보여 줘", "보여주", "열어", "이동", "가줘", "가 줘", "가자", "띄워", "적용", "필터", "화면", "목록",
+               "조회해", "조회 해", "찾아줘", "찾아 줘", "보자", "볼래", "보고 싶", "보고싶", "확인하고 싶", "들어가",
+               "등록해", "등록하", "등록 화면", "접수해", "접수하", "접수 화면", "open", "show", "go to")
+
+
+def has_route_word(message):
+    t = message.lower()
+    return any(w in t for w in ROUTE_WORDS)
+
+
 def is_data_question(message):
     text = message.lower()
     return any(w in text for w in DATA_QUESTION_WORDS) and not any(w in text for w in COMMAND_WORDS) \
@@ -121,6 +134,48 @@ def default_stats(message, audience, today, rt):
 
 
 COMPARE_WORDS = ("늘었", "줄었", "많은 편", "적은 편", "평소", "보다", "비교", "추이")
+
+
+TOP_WORDS = ("가장 많", "제일 많", "많이 들어온", "많이 접수", "제일 자주", "가장 자주", "1위", "top", "most")
+
+
+def _top_group(message, cs):
+    """What a "가장 많은" question ranks: the customer or the cause when it names one (no causes for CS), else the
+    symptom. None when it asks for no ranking."""
+    t = message.lower()
+    if not any(w in t for w in TOP_WORDS):
+        return None
+    if "고객" in t or "업체" in t:
+        return "customer"
+    if "원인" in t and not cs:
+        return "cause"
+    return "symptom"
+
+
+TOP_FACTS = {"symptom": ("증상별 상위", "증상은"), "customer": ("고객사별 상위", "고객사는"), "cause": ("판정 원인별 상위", "원인은")}
+
+
+def top_line(message, data, cs):
+    """(name, sentence) for the top row a "가장 많은" question asks for, or None. The LLM left it out of 1 answer in 3
+    ("11월달 가장 많이 접수 들어온 반품건수 뭐야?", CS, 2026-12-03) though the lookup had it."""
+    group = _top_group(message, cs)
+    if not group or not data:
+        return None
+    key, noun = TOP_FACTS[group]
+    for f in data.get("facts") or []:
+        rows = f.get(key) if isinstance(f, dict) else None
+        if rows:
+            top = rows[0]
+            return top["이름"], f"가장 많이 접수된 {noun} {top['이름']}({top['건수']})예요."
+    return None
+
+
+PERIOD_WORD = re.compile(r"(이번|지난|저번|다음|올|작)\s*(달|주|해|년|월)|\d+\s*월|어제|오늘|올해|작년")
+
+
+def _vague_recent(message):
+    """"요즘", "요새", "최근" with no number: no length asked, so the default window."""
+    return any(w in message for w in ("요즘", "요새", "근래")) or ("최근" in message and not re.search(r"최근\s*\d", message))
 
 
 def _has_period(message):
@@ -158,6 +213,21 @@ def plan_and_run(message, history, screen, facts, audience, today, rt, deadline)
                          {"질문": message, "이전 대화": history, "화면": screen, "이미 아는 자료": _keys(known),
                           "이번 조회 결과": results}, _Plan, lambda r: [], llm.Outcome())
         calls = [c for c in ((plan or {}).get("calls") or []) if isinstance(c, dict)][:MAX_CALLS]
+        top = _top_group(message, cs)
+        for c in calls:
+            # "11월 가장 많이 들어온 반품": the planner counted the total only and the answer said the top was unknown
+            if top and c.get("tool") == "returns_stats" and (c.get("group_by") or "none") == "none" \
+                    and not (c.get("symptom") or c.get("cause") or c.get("customer_id")):
+                c["group_by"] = top
+        stats = [c for c in calls if c.get("tool") == "returns_stats"]
+        if stats and any(w in message for w in COMPARE_WORDS):
+            from . import ui_actions
+            # one period only: "지난달보다 이번 달 늘었어?" names both and period_of picks the first (지난달)
+            asked = ui_actions.period_of(message, today) if len(PERIOD_WORD.findall(message)) == 1 else None
+            if asked:   # "이번 달 반품 많은 편이에요?": the asked period is the latest call; the planner sent the last
+                #         31 days and the answer called them "12월" (1286 vs 202 건, CS 2026-12-03). The baseline stays.
+                latest = max(stats, key=lambda c: c.get("date_to") or today.isoformat())
+                latest["date_from"], latest["date_to"] = asked[0].isoformat(), asked[1].isoformat()
         if not any(w in message for w in COMPARE_WORDS):
             from . import ui_actions
             asked = ui_actions.period_of(message, today)
@@ -166,8 +236,9 @@ def plan_and_run(message, history, screen, facts, audience, today, rt, deadline)
                     continue
                 if asked:   # "2월", "지난달": the calendar month as the screen commands compute it (28/30/31 days)
                     c["date_from"], c["date_to"] = asked[0].isoformat(), asked[1].isoformat()
-                elif not _has_period(message):
-                    # no period asked: always the default 30 days (the planner sent 31 days now and then: 1126 vs 1077 건)
+                elif not _has_period(message) or _vague_recent(message):
+                    # no period asked, or only "요즘": always the default 30 days (the planner sent 31 days now and then,
+                    # 1126 vs 1077 건, and 1 to 6 months for "요즘 제일 많은 원인은?", 221 vs 211 vs 172 건)
                     c.pop("date_from", None), c.pop("date_to", None)
         if not calls:
             break

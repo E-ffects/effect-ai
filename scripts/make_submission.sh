@@ -9,7 +9,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-OUT="${1:-dist/[울산_1_2]_effect-ai.zip}"
+OUT="${1:-dist/[울산_1반_2조]_effect-ai.zip}"
 
 if [ -n "$(git status --porcelain)" ]; then
   echo "커밋하지 않은 변경이 있습니다. 커밋한 뒤 다시 실행하세요." >&2
@@ -42,3 +42,13 @@ if [ -n "$BAD" ]; then
   exit 1
 fi
 echo "확인: .env·데이터·캐시 파일 없음"
+
+# sample data beside the code (the announcement asks for the data the service needs, as small as possible)
+DATA_OUT="${OUT%.zip}_data.zip"
+if [ -f data/pcb_rma_v6.sqlite ]; then
+  rm -f "$DATA_OUT"
+  zip -q -9 -j "$DATA_OUT" data/pcb_rma_v6.sqlite data/README.md
+  echo "데이터 파일: $DATA_OUT ($(du -h "$DATA_OUT" | cut -f1)). 풀어서 data/ 에 둔다"
+else
+  echo "data/pcb_rma_v6.sqlite가 없어 데이터 zip은 만들지 않았습니다." >&2
+fi
