@@ -220,8 +220,20 @@ def _clarify(message, scope_type, cs):
     return None
 
 
-def _help_answer(scope_type, cs):
-    """What the panel can answer, with example questions (no search, no evidence)."""
+GREETING_WORDS = ("안녕", "하이", "hello", "hi", "반가")
+DUMP_WORDS = ("데이터베이스", "db", "자료줘", "자료다", "데이터줘", "데이터다", "전체목록", "전부보여")
+
+
+def _help_answer(scope_type, cs, message=""):
+    """What the panel can answer, with example questions (no search, no evidence). A greeting gets a greeting first;
+    "DB 자료 다 줘" gets why there is no full dump (that sentence used to follow "안녕" too)."""
+    compact = message.lower().replace(" ", "")
+    head = "안녕하세요! " if any(w in compact for w in GREETING_WORDS) else ""
+    tail = " 데이터 전체를 한 번에 내려 드리지는 않아요." if any(w in compact for w in DUMP_WORDS) else ""
+    return head + _help_body(scope_type, cs) + tail
+
+
+def _help_body(scope_type, cs):
     if scope_type == "RMA":
         if cs:
             return ("이 반품은 접수 증상, 진행 상태, 고객 회신 초안, 처리방안, 비슷한 과거 사례를 물어보시면 돼요. "
@@ -231,9 +243,15 @@ def _help_answer(scope_type, cs):
     if scope_type == "PATTERN":
         return ("이 불량 패턴은 주요 원인, 관련 설비와 생산 Lot, 대책과 효과를 물어보시면 돼요. "
                 "예를 들어 '이 패턴의 대책은 효과가 있었어?'처럼 물어보세요.")
-    return ("저는 PCB 반품(RMA)의 원인 기준, 재발 판정, 처리 절차, 과거 사례를 안내하고, 화면 기간·필터도 바꿔 드려요. "
-            "데이터베이스 전체를 한 번에 보여 드리지는 않으니, RMA나 불량 패턴을 열고 물어보시거나 "
-            "'지난달 쇼트 불량 보여줘', 'PSR 들뜸 원인 기준이 뭐야?'처럼 물어보세요.")
+    # General screen: by role (CS was told about cause standards and pattern screens it cannot open, 2026-12-03)
+    if cs:
+        text = ("RMA 번호로 접수 정보('RMA-07436 언제 들어왔어요?'), 기간별 반품 건수('이번 달 반품 몇 건이에요?'), "
+                "고객 회신·처리 절차를 물어보세요. '회신 전 RMA 목록 보여줘'처럼 말하면 화면도 바꿔 드려요.")
+    else:
+        text = ("RMA 번호로 원인·판정 내역('RMA-07436 원인 뭐였어?'), 기간별 건수·순위('이번 달 쇼트 몇 건이야?', "
+                "'요즘 제일 많은 원인은?'), 원인 기준·용어('블랙패드가 뭐야?')를 물어보세요. "
+                "'지난달 쇼트 불량 보여줘'처럼 말하면 화면 기간·필터도 바꿔 드려요.")
+    return text
 
 
 def _short(text, n=160):
@@ -558,7 +576,7 @@ def chat(request):
 
     reply = {"intent": intent, "evidence": [], "suggestions": [], "warnings": [], "actions": []}
     if intent == "HELP":
-        return {**reply, "status": "ANSWERED", "answer": _help_answer(scope_type, cs), "model_version": CHAT_VERSION,
+        return {**reply, "status": "ANSWERED", "answer": _help_answer(scope_type, cs, message), "model_version": CHAT_VERSION,
                 "elapsed_ms": _ms(started)}
 
     # 모호한 보고서 요청("보고서 만들어줘"처럼 단건/패턴이 불분명할 때)은 바로 이동하지 않고 한 번 더 물어봄
