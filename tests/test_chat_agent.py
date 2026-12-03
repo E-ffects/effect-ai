@@ -110,10 +110,26 @@ def test_still_invented_after_the_rewrite_is_the_template(fake_llm):
 @pytest.mark.parametrize("audience", ["QUALITY", "CS"])
 def test_greeting_on_the_general_screen_fits_the_role(audience):
     """Production 2026-12-03: "안녕" as CS got the QUALITY guide (cause standards, pattern screens) and a sentence about
-    not dumping the database."""
-    out = ask("안녕", audience=audience)
-    assert out["intent"] == "HELP" and out["answer"].startswith("안녕하세요!")
-    assert "데이터베이스" not in out["answer"] and "데이터 전체" not in out["answer"]
-    if audience == "CS":
-        assert "원인" not in out["answer"] and "패턴" not in out["answer"]
+    not dumping the database. A greeting gets a greeting and questions to click."""
+    for hello in ("안녕", "안녕하세요!", "hello"):
+        out = ask(hello, audience=audience)
+        assert out["intent"] == "GREETING" and out["answer"].startswith("안녕하세요!") and out["suggestions"]
+        assert "데이터베이스" not in out["answer"] and "데이터 전체" not in out["answer"]
+        if audience == "CS":
+            text = out["answer"] + " ".join(x["label"] for x in out["suggestions"])
+            assert "원인" not in text and "패턴" not in text
     assert "데이터 전체" in ask("데이터베이스 자료 줘", audience=audience)["answer"]
+    assert ask("안녕 이번 달 반품 몇 건이야?", audience=audience)["intent"] != "GREETING"
+
+
+def test_greeting_on_an_rma_screen_names_the_return_and_its_leading_cause():
+    """Production 2026-12-03 (RMA-09526, QA): "안녕" got the help menu. Now: the return, its symptom and leading cause."""
+    from test_chat import rma_context   # tests/ is on sys.path (rootdir conftest-less layout)
+    req = {"thread_id": "t", "message": "안녕", "history": [], "scope": {"type": "RMA", "id": "RMA-08927"},
+           "context": rma_context()}
+    q = chat({**req, "audience": "QUALITY"})
+    assert q["intent"] == "GREETING" and "RMA-08927(쇼트)" in q["answer"] and "외층 에칭 잔동이에요" in q["answer"]
+    c = chat({**req, "audience": "CS"})
+    assert "외층 에칭 잔동" not in c["answer"] + str(c["suggestions"]) and "RMA-08927" in c["answer"]
+    none = chat({**req, "audience": "QUALITY", "context": rma_context(with_analysis=False)})
+    assert "원인분석 결과가 없어요" in none["answer"]

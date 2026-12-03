@@ -233,6 +233,40 @@ def _help_answer(scope_type, cs, message=""):
     return head + _help_body(scope_type, cs) + tail
 
 
+GREETING_ONLY = re.compile(r"(안녕(하세요|하십니까)?|하이|헬로|hello|hi|hey|반가워(요)?|반갑습니다|ㅎㅇ|좋은\s?(아침|오후)(이에요|입니다)?)"
+                           r"[\s!~.?ㅎㅋ^]*", re.I)
+
+
+def _greeting(scope_type, scope, context, cs):
+    """A greeting alone ("안녕"): hello, what is on screen in one line, and questions to click. It got the help menu
+    ("이 반품은 원인 후보와 근거 ... 물어보시면 돼요"), which read as not understanding the greeting (production, 2026-12-03).
+    Built from the screen's context only: no LLM call, nothing CS may not see."""
+    if scope_type == "RMA":
+        rma, analysis = context.get("rma") or {}, context.get("analysis") or {}
+        symptom = (rma.get("symptom") or {}).get("minor_name")
+        line = f"안녕하세요! {scope['id']}" + (f"({symptom})" if symptom else "") + " 보고 계시네요."
+        top = ((analysis.get("result") or {}).get("cause_candidates") or [None])[0]
+        if cs:
+            asks = ["고객에게 뭐라고 회신하면 돼요?", "처리방안은 뭐가 좋아요?", "비슷한 사례는 어떻게 처리했어요?"]
+        elif top:
+            name = top.get("cause_name") or ""
+            line += f" 지금 1순위 원인 후보는 {name}{'이에요' if josa(name, '이').endswith('이') else '예요'}."
+            asks = ["왜 그게 1순위야?", "같은 Lot에서 다른 반품도 있어?", "이거 재발로 봐야 해?"]
+        else:
+            line += " 아직 원인분석 결과가 없어요. 분석을 실행하면 원인 후보와 근거를 같이 볼 수 있어요."
+            asks = ["이 건 접수 내용 정리해줘", "비슷한 과거 사례 있어?"]
+        return line + " 궁금한 걸 편하게 물어보세요.", asks
+    if scope_type == "PATTERN":
+        title = (context.get("pattern") or {}).get("title")
+        line = f"안녕하세요! {title} 패턴을 보고 계시네요." if title else "안녕하세요! 불량 패턴을 보고 계시네요."
+        return line + " 궁금한 걸 편하게 물어보세요.", ["이 패턴의 주요 원인은?", "대책은 효과가 있었어?", "관련 설비는 어디야?"]
+    if cs:
+        return ("안녕하세요! 반품 접수·회신 업무를 도와드릴게요. RMA 번호나 기간을 넣어 물어보시면 바로 찾아 드려요.",
+                ["이번 달 반품 몇 건이에요?", "회신 전 RMA 목록 보여줘", "RMA-07436 언제 들어왔어요?"])
+    return ("안녕하세요! 반품 현황, 원인, 재발 관리를 도와드릴게요. RMA 번호나 기간을 넣어 물어보시면 바로 찾아 드려요.",
+            ["요즘 제일 많은 원인은?", "이번 달 쇼트 불량 몇 건이야?", "알림 및 재발 관리 화면 열어줘"])
+
+
 def _help_body(scope_type, cs):
     if scope_type == "RMA":
         if cs:
@@ -575,6 +609,11 @@ def chat(request):
                 break
 
     reply = {"intent": intent, "evidence": [], "suggestions": [], "warnings": [], "actions": []}
+    if GREETING_ONLY.fullmatch(message.strip()):   # "안녕", "하이", "hello" (only "안녕" is a help word)
+        answer, asks = _greeting(scope_type, scope, context, cs)
+        return {**reply, "intent": "GREETING", "status": "ANSWERED", "answer": answer,
+                "suggestions": [{"task": "ask", "label": a} for a in asks], "model_version": CHAT_VERSION,
+                "elapsed_ms": _ms(started)}
     if intent == "HELP":
         return {**reply, "status": "ANSWERED", "answer": _help_answer(scope_type, cs, message), "model_version": CHAT_VERSION,
                 "elapsed_ms": _ms(started)}
