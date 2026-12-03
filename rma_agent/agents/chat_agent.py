@@ -59,7 +59,7 @@ PLAN = """품질 시스템 에이전트 패널의 질문에 답하려고 DB 조�
 - rma_info(rma_id): 반품 한 건의 접수일·고객사·증상·검출 단계{cause_note}. 질문에 RMA 번호가 있을 때.
 - returns_stats(date_from, date_to, group_by, symptom?, cause?, customer_id?): 기간에 접수된 반품 건수와, group_by(symptom 증상 / {cause_group}customer 고객사 / none)별 상위 건수. "몇 건", "가장 많은", "늘었어", "이번 달·지난주·최근 N일" 질문.
 규칙:
-- 날짜는 YYYY-MM-DD. 오늘은 {today}. '이번 달'은 이달 1일~오늘, '지난달'은 지난달 1일~말일, '최근 N일'은 오늘-N일~오늘, 기간이 없으면 최근 30일.
+- 날짜는 YYYY-MM-DD. 오늘은 {today}. '이번 달'은 이달 1일~오늘, '지난달'은 지난달 1일~말일, '최근 N일'은 오늘 포함 N일(오늘-(N-1)일~오늘), 질문에 기간이 없으면 date_from·date_to를 비워 둔다(기본 최근 30일).
 - '늘었어/줄었어'처럼 비교가 필요하면 두 기간을 각각 returns_stats로 부른다(최대 {max_calls}개). '많은 편·적은 편·평소보다'처럼 기준이 필요한 질문도 비교 기준으로 지난달(이번 달 질문이면) 또는 직전 같은 길이 기간을 함께 부른다.
 - symptom·cause는 아래 이름 그대로 쓴다. 고객사는 ID(예: S02)일 때만 customer_id에 넣는다.
 - 첫 조회 결과를 보고 다시 조회해야 하면 more를 true로 한다(예: 건수 상위 RMA의 상세).
@@ -81,7 +81,9 @@ def should_plan(message, scope_type, scope_id):
 # and answered "대시보드에 적용했습니다" without a number (2026-12-03)
 DATA_QUESTION_WORDS = ("몇 건", "몇건", "몇 개", "몇개", "가장 많", "제일 많", "늘었", "줄었", "많은 곳", "많은 건", "얼마나 들어",
                        "얼마나 늘", "얼마나 많", "가장 큰 문제", "제일 큰 문제", "많은 편", "적은 편", "많아?", "많나", "몇 곳", "몇곳",
-                       "몇 군데", "how many", "how much", "top cause", "most common")
+                       "몇 군데", "how many", "how much", "top cause", "most common",
+                       # "반품 건수 알려줘": without these the LLM screen router ran and sometimes answered "검색 '반품 건수'"
+                       "건수", "개수", "갯수", "총 몇", "몇 건이", "수 알려", "수는")
 # Filters the AI's DB has no column for (CS status, severity, days open, approval): the RMA list screen counts those.
 # "회신 전 RMA 몇 건이야?" was answered with the period's total as "회신 전" (stress run, 2026-12-03)
 SCREEN_ONLY_FILTERS = ("회신 전", "회신전", "미회신", "회신 완료", "회신 안", "심각도", "경과일", "일 초과", "일 넘", "승인 대기",
@@ -98,6 +100,33 @@ def is_data_question(message):
 COUNT_WORDS = ("몇 건", "몇건", "건수", "가장 많", "제일 많", "많이 들어", "늘었", "줄었", "추이", "이번 달", "이번달", "지난달",
                "지난 달", "지난주", "이번 주", "최근 ", "통계", "비율", "top", "순위", "가장 큰 문제", "제일 큰 문제",
                "많은 편", "몇 곳", "how many", "returns", "most")
+
+
+def default_stats(message, audience, today, rt):
+    """The count question's lookup without the planner, when it chose none (or failed): the period in the question
+    (else the last 30 days) and a symptom it names. The planner skipped "반품 건수" now and then (2026-12-03)."""
+    from . import ui_actions
+    period = ui_actions.period_of(message, today)
+    call = {"tool": "returns_stats", "group_by": "symptom"}
+    if period:
+        call["date_from"], call["date_to"] = period[0].isoformat(), period[1].isoformat()
+    compact = message.replace(" ", "")
+    for s in rt.masters["symptoms"].values():
+        head = s["minor_name"].split("(")[0].replace(" ", "")
+        if len(head) >= 2 and head in compact:
+            call["symptom"], call["group_by"] = s["minor_name"].split("(")[0], "none"
+            break
+    out = returns_stats(call, rt, today, audience == "CS")
+    return {"facts": [out["facts"]], "evidence": out["evidence"], "tools": ["returns_stats"]}
+
+
+COMPARE_WORDS = ("늘었", "줄었", "많은 편", "적은 편", "평소", "보다", "비교", "추이")
+
+
+def _has_period(message):
+    from . import ui_actions
+    return ui_actions.period_of(message, date.today()) is not None or bool(re.search(r"\d+\s*(일|주|개월|달|월)", message)) \
+        or any(w in message for w in ("요즘", "최근", "올해", "작년", "분기", "상반기", "하반기", "이번", "지난", "어제", "오늘"))
 
 
 def plan_and_run(message, history, screen, facts, audience, today, rt, deadline):
@@ -129,6 +158,17 @@ def plan_and_run(message, history, screen, facts, audience, today, rt, deadline)
                          {"질문": message, "이전 대화": history, "화면": screen, "이미 아는 자료": _keys(known),
                           "이번 조회 결과": results}, _Plan, lambda r: [], llm.Outcome())
         calls = [c for c in ((plan or {}).get("calls") or []) if isinstance(c, dict)][:MAX_CALLS]
+        if not any(w in message for w in COMPARE_WORDS):
+            from . import ui_actions
+            asked = ui_actions.period_of(message, today)
+            for c in calls:
+                if c.get("tool") != "returns_stats":
+                    continue
+                if asked:   # "2월", "지난달": the calendar month as the screen commands compute it (28/30/31 days)
+                    c["date_from"], c["date_to"] = asked[0].isoformat(), asked[1].isoformat()
+                elif not _has_period(message):
+                    # no period asked: always the default 30 days (the planner sent 31 days now and then: 1126 vs 1077 건)
+                    c.pop("date_from", None), c.pop("date_to", None)
         if not calls:
             break
         for call in calls:
@@ -223,7 +263,7 @@ def rma_info(raw_id, rt, today, cs):
 
 def returns_stats(call, rt, today, cs):
     until = min(_day(call.get("date_to"), today), today)
-    since = _day(call.get("date_from"), until - timedelta(days=DEFAULT_DAYS))
+    since = _day(call.get("date_from"), until - timedelta(days=DEFAULT_DAYS - 1))   # 30 days with today (was 31)
     if since > until:
         since, until = until, since
     since = max(since, until - timedelta(days=MAX_DAYS))
