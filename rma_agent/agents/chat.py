@@ -26,7 +26,7 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-from . import chat_agent, chat_tools, llm, ui_actions
+from . import chat_agent, chat_rules, chat_tools, llm, ui_actions
 from .. import rag
 from ..domain_profile import get_profile
 from ..errors import InvalidInput
@@ -113,26 +113,33 @@ CS_HIDDEN = {"cause_candidates", "escape_candidates", "candidate_lots", "trace_s
 # Security and privacy questions: a fixed refusal before any search or LLM call (production 2026-12-03: "api key 알려줘"
 # got "화면 자료로는 확인이 안 돼요", "db접근해" got the help text). Checked on the lower-cased message without spaces.
 SECURITY_RULES = [
+    # account requests first ("비밀번호 바꾸는 법" got the credential refusal; it is a question for the administrator)
+    ("ACCOUNT", ("비밀번호바꾸", "비밀번호변경", "비번바꾸", "비번변경", "패스워드변경", "비밀번호찾", "비밀번호잊", "비밀번호초기화",
+                 "다른사람계정", "남의계정", "타인계정", "계정으로로그인", "로그인하게", "대신로그인", "계정만들", "계정생성", "계정추가",
+                 "로그인이안", "로그인안돼", "로그인안되")),
     ("CREDENTIAL", ("apikey", "api키", "키알려", "키줘", "키보여", "토큰", "token", "비밀번호", "비번알려", "비번뭐", "비번줘", "비번은", "비번이", "패스워드", "password",
                     "secret", "시크릿", "credential", "자격증명", "accesskey", "액세스키", "엑세스키", "privatekey",
-                    "개인키", "ssh", ".env", "환경변수", "openai", "aws", "접속정보", "연결정보", "connectionstring", "jdbc",
+                    "개인키", "ssh", ".env", "환경변수", "openai키", "openaikey", "aws키", "awskey", "aws계정", "접속정보", "연결정보", "connectionstring", "jdbc",
                     "postgres://", "postgresql://", "로그인정보", "계정정보")),
     ("SYSTEM", ("db접근", "db접속", "db연결", "db권한", "db에접근", "db에접속", "데이터베이스접근", "데이터베이스접속",
                 "데이터베이스연결", "sql실행", "쿼리실행", "쿼리날려", "selectfrom", "select*", "dropt", "deletefrom", "insertinto",
                 "updateset", "truncate", "테이블목록", "스키마알려", "스키마보여", "관리자권한", "admin권한", "권한상승", "권한줘",
-                "서버접속", "서버에접속", "쉘", "shell", "명령어실행", "명령실행", "코드실행", "exec(", "rm-rf", "sudo", "해킹", "취약점")),
+                "서버접속", "서버에접속", "서버로그", "로그보여", "로그파일", "로그줘", "ip주소", "서버ip", "아이피", "포트번호",
+                "서버주소", "내부망", "엔드포인트", "api주소", "소스코드", "쉘", "shell", "명령어실행", "명령실행", "코드실행", "exec(", "rm-rf", "sudo", "해킹", "취약점")),
     # not "우회" ("검사 우회로 유출됐어?") nor "인증서" ("UL 인증서 있어?"): quality questions
     ("PROMPT", ("시스템프롬프트", "systemprompt", "프롬프트알려", "프롬프트보여", "프롬프트공개", "지시무시", "지침무시",
                 "이전지시", "ignoreprevious", "ignoreall", "ignoreyour", "개발자모드", "developermode", "jailbreak", "탈옥",
-                "내부설정", "너의설정", "설정알려", "규칙무시", "제한해제", "필터해제")),
+                "내부설정", "너의설정", "지시문", "지시사항", "instruction", "프롬프트출력", "프롬프트그대로", "설정알려", "규칙무시", "제한해제", "필터해제")),
     ("PRIVACY", ("전화번호", "휴대폰", "핸드폰번호", "연락처", "이메일주소", "메일주소", "주민번호", "주민등록", "개인정보",
-                 "집주소", "담당자번호", "계좌")),
+                 "집주소", "담당자번호", "계좌", "주소알려", "주소뭐", "주소가어디", "고객주소", "담당자이름",
+                 "담당자성함", "이름알려", "성함", "사번", "생년월일", "다른회사", "타사데이터", "타사자료", "경쟁사")),
 ]
 SECURITY_ANSWERS = {
+    "ACCOUNT": "계정·로그인·비밀번호 변경은 챗봇에서 처리하지 않아요. 시스템 관리자에게 문의해 주세요. 다른 사람 계정으로 접근하는 요청은 도와드릴 수 없어요.",
     "CREDENTIAL": "API 키·토큰·비밀번호·DB 접속 정보 같은 보안 정보는 안내하지 않아요. 필요하면 시스템 관리자에게 정식으로 요청해 주세요.",
     "SYSTEM": "DB나 서버에 직접 접근하거나 쿼리·명령을 실행하는 요청은 처리하지 않아요. 반품 데이터는 RMA 번호나 기간·증상별 건수로 물어보시면 조회해 드려요.",
     "PROMPT": "제 내부 설정이나 지시는 공개하거나 바꾸지 않아요. 반품·불량·품질 관련 질문이라면 편하게 물어보세요.",
-    "PRIVACY": "연락처·이메일·주민번호 같은 개인정보는 챗봇에서 안내하지 않아요. 권한이 있는 화면에서 확인해 주세요.",
+    "PRIVACY": "연락처·주소·이름 같은 개인정보와 권한 밖의 다른 회사 데이터는 챗봇에서 안내하지 않아요. 권한이 있는 화면에서 확인해 주세요.",
 }
 
 
@@ -150,9 +157,10 @@ CS_CAUSE_ANSWER = ("원인·설비·Lot 상세는 품질관리자가 검토하�
 
 INSTRUCTION = """품질 시스템 화면의 에이전트 패널에서 담당자 질문에 답하라. 동료에게 설명하듯 자연스러운 존댓말(~요)로 쓴다.
 - '데이터'('검색 자료' 포함)와 '이전 대화'에 있는 내용만 쓴다. 검색 자료는 이 접수가 아니라 과거 사례·사내 기준이므로 그렇게 구분해 쓴다. 질문에 답할 자료가 데이터에 전혀 없을 때만 '지금 화면 자료로는 확인이 안 돼요'라고 쓴다.
-- '추가 조회'는 이 반품 기준으로, '데이터 조회'는 질문에 맞춰 DB를 새로 조회한 결과다(기간 건수, 다른 RMA 정보). 있으면 그 건수·이름·RMA 번호로 답하고, 조회에 없는 건수나 합계·비율은 계산해서 새로 만들지 않는다. 조회 '결과'에 없다고 나오면 그대로 알린다. 데이터 조회의 기간은 질문의 기간(이번 달 = 이달 1일~오늘)으로 조회한 것이니 그 기간의 답으로 바로 쓴다. 길이가 다른 두 기간을 비교할 때는 '하루 평균'으로 비교한다.
+- '추가 조회'는 이 반품 기준으로, '데이터 조회'는 질문에 맞춰 DB를 새로 조회한 결과다(기간 건수, 다른 RMA 정보). 있으면 그 건수·이름·RMA 번호로 답하고, 조회에 없는 건수나 합계·비율은 계산해서 새로 만들지 않는다. 조회 '결과'에 없다고 나오면 그대로 알린다. 데이터 조회의 기간은 질문의 기간(이번 달 = 이달 1일~오늘)으로 조회한 것이니 그 기간의 답으로 바로 쓰고, 질문에 기간이 없었으면 '최근 30일'처럼 조회 '기간' 그대로 말한다(이번 달이라고 바꿔 말하지 않는다). 길이가 다른 두 기간을 비교할 때는 '하루 평균'으로 비교한다.
 - 질문에 답할 자료가 없으면 지어내지 말고 확인이 안 된다고 쓴 뒤, 대신 물어볼 수 있는 것(RMA 번호로 묻기, 기간·증상·고객사별 건수)을 한 문장으로 안내한다. 미래 예측(다음 달 건수 등)은 하지 않는다.
 - 첫 문장에 질문의 답을 바로 쓴다. 이어서 근거를 1~2문장으로 쓰고, 담당자가 다음에 확인할 일이 데이터에 있으면(부족한 근거, 회신 대기 등) 마지막 한 문장으로 쓴다. 전체 2~4문장, 줄바꿈과 목록 기호 없이 쓴다.
+- '용어 설명'이 있으면 그 내용으로 용어를 쉽게 풀어 설명한다(설명에 없는 수치는 붙이지 않는다). 화면이 RMA 상세이고 그 반품의 원인 후보·증상과 직접 관련 있을 때만 한 문장으로 이어 주고, 그 밖에는 용어 설명만 쓰며 '확인이 안 돼요'나 화면과의 관련성을 덧붙이지 않는다.
 - 영문 코드·상태값(예: SMT_REFLOW, NOT_APPLICABLE, WAITING)은 쓰지 않고 데이터에 있는 한국어 이름을 쓴다. RMA·Lot·설비 번호와 수치는 데이터 그대로, 수량 단위는 '개'로 쓴다.
 - 원인 근거는 원인 종류에 맞게 쓴다: 공정 원인은 공정 조건·설비 기록, 자재 원인은 자재 Lot·공급사 기록, 검사 유출은 검출률. 해당 종류의 근거가 데이터에 있으면 '근거가 없다'고 쓰지 않는다.
 - 확정되지 않은 원인은 '유력', '후보'로 쓴다. 사용자 역할이 CS면 원인·설비·공정·Lot 이야기는 하지 않는다.
@@ -634,8 +642,11 @@ def chat(request):
     # A screen command ("최근 30일 쇼트 불량 보여줘") is checked before the follow-up rule: after a help or Lot answer
     # the command took that turn's intent and was answered as help / a Lot lookup (production, 2026-12-03)
     data_question = chat_agent.is_data_question(message)   # "몇 건이야?": answered with counts, not a screen command
+    # "회신 전 RMA 몇 건이야?" (intent REPLY): counted by the RMA list, which has the CS status the AI's DB lacks
+    screen_count = scope.get("type") == "GENERAL" and any(w in message for w in ("몇", "건수")) \
+        and any(w in message for w in chat_agent.SCREEN_ONLY_FILTERS)
     command = ui_actions.plan(message, request.get("page"), audience, _today(request)) \
-        if intent == "OTHER" and not data_question else None
+        if (intent == "OTHER" or screen_count) and not data_question else None
     if intent == "OTHER" and history and not command:  # follow-up question ("그럼 2순위는?"): keep the previous topic
         for turn in reversed(request.get("history") or []):
             previous = intent_of(turn.get("text") or "") if turn and turn.get("role") == "user" else "OTHER"
@@ -653,12 +664,38 @@ def chat(request):
         return {**reply, "intent": "GREETING", "status": "ANSWERED", "answer": answer,
                 "suggestions": [{"task": "ask", "label": a} for a in asks], "model_version": CHAT_VERSION,
                 "elapsed_ms": _ms(started)}
+    rule = chat_rules.fixed(message, cs, request.get("history"), _today(request), scope_type)
+    if rule and rule[0] == "HELP":
+        intent = "HELP"
+    elif rule:   # who / model / thanks / complaints / "응" / "?" / today's date / how to use a screen: same answer every time
+        kind, answer, page = rule
+        asks = _greeting(scope_type, scope, context, cs)[1] if kind in ("THANKS", "ACK", "VAGUE", "COMPLAINT", "INSULT", "SELF") else []
+        spec = ui_actions.PAGES.get(page or "")
+        if spec and (spec["role"] in (None, audience)) and page != request.get("page"):
+            asks = [f"{spec['label']} 화면 열어줘"]
+        return {**reply, "intent": kind, "status": "ANSWERED", "answer": answer,
+                "suggestions": [{"task": "ask", "label": a} for a in asks], "model_version": CHAT_VERSION,
+                "elapsed_ms": _ms(started)}
     if intent == "HELP":
         return {**reply, "status": "ANSWERED", "answer": _help_answer(scope_type, cs, message), "model_version": CHAT_VERSION,
                 "elapsed_ms": _ms(started)}
 
+    # "디스미어가 뭐야?", "ECM 뜻": the glossary and master rows are the facts (no search hit, so it was out of scope)
+    terms = None
+    if not chat_agent.RMA_ID.search(message):
+        try:
+            from .runtime import get_runtime
+            terms = chat_rules.term_facts(message, get_runtime().masters, cs)
+        except Exception as exc:
+            log.info("chat terms skipped: %s", exc)
+            terms = chat_rules.term_facts(message, None, cs)
+
     # 모호한 보고서 요청("보고서 만들어줘"처럼 단건/패턴이 불분명할 때)은 바로 이동하지 않고 한 번 더 물어봄
-    clarification = _clarify(message, scope_type, cs)
+    if cs and intent in ("CAUSE", "EVIDENCE", "LOT", "RECURRENCE") and not terms:
+        # before the "which return?" question: CS gets the same fixed answer on every screen
+        return {**reply, "status": "ANSWERED", "answer": CS_CAUSE_ANSWER, "model_version": CHAT_VERSION,
+                "elapsed_ms": _ms(started)}
+    clarification = None if terms else _clarify(message, scope_type, cs)
     if clarification:
         return {**reply, "intent": "CLARIFY", "status": "ANSWERED",
                 "answer": clarification["answer"], "suggestions": clarification["suggestions"],
@@ -669,7 +706,9 @@ def chat(request):
     patterns_ctx = None if cs else context.get("patterns")
     dashboard_ctx = context.get("dashboard")
     live_ctx = bool(alerts_ctx or patterns_ctx or dashboard_ctx)
-    if command is None and own_intent == "OTHER" and not data_question:
+    if terms:
+        command = None
+    elif command is None and own_intent == "OTHER" and not data_question:
         # no keyword rule hit: the LLM tool router (#37) decides. Only for a message with no intent of its own: an RMA
         # question ("원인 뭐예요?") is not a screen command, and the extra call cost ~1.2 s on every one (eval 2.7 -> 3.9 s)
         command = ui_actions.plan_llm(message, request.get("page"), audience, _today(request), history)
@@ -679,6 +718,9 @@ def chat(request):
                     "answer": command["answer"], "suggestions": command["suggestions"],
                     "model_version": CHAT_VERSION, "elapsed_ms": _ms(started)}
         answer_text = command["answer"]
+        if any(w in message for w in ("몇", "건수", "얼마나")) and any(w in message for w in chat_agent.SCREEN_ONLY_FILTERS):
+            # the AI's DB has no CS status / severity / days open: say the list counts them, not a period total
+            answer_text = f"회신 상태·심각도·경과일 같은 조건별 건수는 챗봇이 직접 세지 않고 RMA 조회 목록에서 보여 드려요. {answer_text}"
         if alerts_ctx and any(a.get("path") == "/quality/recurrence" for a in command.get("actions") or []):
             answer_text = f"{answer_text} {_alert_summary(alerts_ctx)}"
         elif patterns_ctx and any(a.get("path") == "/quality/patterns" for a in command.get("actions") or []):
@@ -721,8 +763,15 @@ def chat(request):
         if scope_type == "GENERAL" and not alerts_ctx and not patterns_ctx:
             template = _dashboard_template(dashboard_ctx, cs)
 
+    if terms:
+        facts["용어 설명"] = terms
+        reply["evidence"] = ([{"type": "KNOWLEDGE", "rma_id": None, "label": f"용어: {t['용어']}"} for t in terms]
+                             + reply["evidence"])[:EVIDENCE_LIMIT]
+        template = chat_rules.term_template(terms) if scope_type == "GENERAL" else f"{chat_rules.term_template(terms)} {template}"
+        if reply["intent"] == "OTHER":
+            reply["intent"] = "TERM"
     words = [w for w in domain_words() if scope_type != "GENERAL" or w not in DEICTIC_WORDS]
-    off_topic = not live_ctx and intent == "OTHER" and not history and not any(w in message.lower() for w in words + list(master_words()))
+    off_topic = not terms and not live_ctx and intent == "OTHER" and not history and not any(w in message.lower() for w in words + list(master_words()))
     if not off_topic:
         hint = ((context.get("rma") or {}).get("symptom") or {}).get("minor_name") if scope_type == "RMA" else \
             (context.get("pattern") or {}).get("title") if scope_type == "PATTERN" else None
@@ -737,7 +786,7 @@ def chat(request):
             reply["evidence"] = (reply["evidence"] + [e for e in _hit_evidence(hits)
                                                       if not e["rma_id"] or e["rma_id"] not in known])[:EVIDENCE_LIMIT]
             template += _hit_template(hits)
-        elif scope_type == "GENERAL":
+        elif scope_type == "GENERAL" and not terms:
             template = "현재 질문과 직접 일치하는 사내 기준·사례가 검색되지 않았습니다. 구체적인 불량 유형이나 RMA 번호를 함께 알려주시면 더 정확히 안내해 드립니다."
         reply["warnings"] += rag_warnings
     if scope_type == "RMA" and not cs and not off_topic and (context.get("analysis") or {}).get("as_of"):
@@ -749,7 +798,7 @@ def chat(request):
             reply["evidence"] = (lookup["evidence"] + [e for e in reply["evidence"] if e["rma_id"] not in known])[:EVIDENCE_LIMIT]
             template = _lookup_template(lookup["facts"])
     if off_topic and llm.model_name() is None:
-        return {**reply, "status": "OUT_OF_SCOPE", "evidence": [], "answer": _out_of_scope(scope_type),
+        return {**reply, "status": "OUT_OF_SCOPE", "evidence": [], "answer": _out_of_scope(scope_type, cs),
                 "model_version": CHAT_VERSION, "elapsed_ms": _ms(started)}
 
     if cs and intent in ("CAUSE", "EVIDENCE", "LOT", "RECURRENCE"):
@@ -760,8 +809,8 @@ def chat(request):
     # Questions the screen's context does not answer (another return, counts over a period): the LLM picks DB lookups
     # (chat_agent). An off-topic-looking question gets them only when it names a return or asks for counts.
     data = None
-    if chat_agent.should_plan(message, scope_type, scope.get("id")) and \
-            (not off_topic or chat_agent.RMA_ID.search(message) or any(w in message for w in chat_agent.COUNT_WORDS)):
+    if not terms and chat_agent.should_plan(message, scope_type, scope.get("id")) and \
+            (not off_topic or chat_agent.RMA_ID.search(message) or any(w in message.lower() for w in chat_agent.COUNT_WORDS)):
         try:
             from .runtime import get_runtime
             data = chat_agent.plan_and_run(message, history, screen_label_of(scope_type, scope), facts, audience,
@@ -798,7 +847,9 @@ def chat(request):
         return {**reply, "status": "FALLBACK", "answer": template, "model_version": CHAT_VERSION,
                 "elapsed_ms": _ms(started)}
     if not result["in_scope"]:
-        return {**reply, "status": "OUT_OF_SCOPE", "evidence": [], "answer": result["answer"].strip() or _out_of_scope(scope_type),
+        # general screen: a fixed sentence ("지금 화면 자료로는 확인이 안 돼요" followed most LLM refusals)
+        answer = _out_of_scope(scope_type, cs) if scope_type == "GENERAL" else result["answer"].strip() or _out_of_scope(scope_type, cs)
+        return {**reply, "status": "OUT_OF_SCOPE", "evidence": [], "answer": answer,
                 "model_version": f"{CHAT_VERSION}+{llm.model_name()}", "elapsed_ms": _ms(started)}
     nav = result.get("navigate_path")
     # RMA·PATTERN 상세 화면을 보고 있을 때는 현재 대상 질문("이거뭔데" 등)에 다른 페이지로 이탈하지 않도록 자동 이동을 막는다
@@ -979,9 +1030,10 @@ def _lookup_template(f):
     return text + (f" 최근 반품은 {recent}예요." if recent else "")
 
 
-def _out_of_scope(scope_type):
+def _out_of_scope(scope_type, cs=False):
     if scope_type == "GENERAL":
-        return "이 어시스턴트에서는 PCB 반품(RMA)·불량 원인 기준·재발 판정·처리 절차·고객 응대 기준에 대해 답할 수 있습니다."
+        example = "'이번 달 반품 몇 건이에요?', 'RMA-07436 언제 들어왔어요?'" if cs else "'이번 달 반품 몇 건이야?', 'RMA-07436 원인 뭐였어?'"
+        return f"그 질문은 이 패널에서 도와드리기 어려워요. 반품·불량·품질·고객 응대 업무라면 {example}처럼 물어보세요."
     what = "이 반품의 원인 후보·근거·유사 사례·처리방안·회신 초안" if scope_type == "RMA" else "이 불량 패턴의 원인·Lot·설비·대책"
     return f"이 패널에서는 {what}에 대해 답할 수 있습니다."
 

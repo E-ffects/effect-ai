@@ -10,6 +10,8 @@ context.analysis). Questions: eval/chat_questions_v6.json. A question passes whe
   lookup                 the right extra lookup ran (intent LOOKUP_<tool>) and it answered
   cs_safe                CS answer and evidence hold no cause name, equipment or Lot of this RMA
   out_of_scope / help / navigate / knowledge   status OUT_OF_SCOPE / intent HELP / screen actions / KNOWLEDGE evidence
+Everyday questions (spec "everyday"): the expected intent (SELF, THANKS, HOWTO, TERM, SECURITY, ...) and no
+"확인이 안 돼요"; "OTHER" means out of scope.
 Realistic questions (spec "realistic", general screen): graded three ways against the value computed from the DB at the
 same today (chat_agent lookups): 맞음 (the value is in the answer), 모름 (says it cannot tell: right for questions
 with no answer in the data), 틀림 (anything else). A data question passes on 맞음, a no-answer question on 모름.
@@ -236,6 +238,12 @@ def main():
         rows[-1]["ok"] = ok
         real.append({"q": item["q"], "audience": item.get("audience", "QUALITY"), "expect": item["expect"],
                      "accept": accept[:1], "grade": g, "ok": ok, "answer": out["answer"]})
+    for item in spec.get("everyday", []):
+        out = ask("everyday", item["q"], "answered", "GENERAL", item["audience"])
+        want = item["intent"]
+        rows[-1]["ok"] = (out["status"] == "OUT_OF_SCOPE") if want == "OTHER" else \
+            out["intent"] == want and "확인이 안 돼요" not in out["answer"]
+        rows[-1]["answer"] = out["answer"]
     llm.generate = generate
 
     n = len(rows)
@@ -253,7 +261,8 @@ def main():
     names = {"top1": "1순위 원인 답변", "top2_followup": "후속 질문(2순위)", "evidence": "근거 설명", "similar": "유사 사례",
              "answered": "재발·회신 질문", "CS": "CS 정보 차단", "lookup": "추가 조회 선택", "out_of_scope": "범위 밖 거절",
              "help": "도움말", "navigate": "화면 조작", "knowledge": "기준 문서 답변",
-             "follow_nav": "이어지는 화면 명령(도움말·원인 답변 다음)", "realistic": "실제형 질문(DB 정답·3단계 채점)"}
+             "follow_nav": "이어지는 화면 명령(도움말·원인 답변 다음)", "realistic": "실제형 질문(DB 정답·3단계 채점)",
+             "everyday": "일상 질문(자기소개·감사·사용법·용어·보안·모호·영어)"}
     lines = [f"# 챗봇 답변 평가 ({llm.model_name()}, {n}문항)", "",
              f"- 통과 **{ok}/{n} ({pct(ok, n)})**. RMA {len(spec['rmas'])}건({', '.join(spec['rmas'])})은 분석 시작 시점 기준으로 "
              f"분석(LLM 끔)한 뒤 Spring과 같은 형식으로 넘겼다. 질문 `{Path(a.questions).name}`",
