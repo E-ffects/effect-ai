@@ -50,7 +50,7 @@ CS_STATUS = [("OPEN", ("회신 전", "회신전", "회신 안", "회신하지", 
              ("CLOSED", ("처리 완료", "종결", "종료", "완료된", "끝난"))]
 CLASSIFICATION = [("INSUFFICIENT_INFO", ("정보 부족", "정보부족")), ("UNCLASSIFIED", ("미분류",)),
                   ("CLASSIFIED", ("분류 완료", "분류된")), ("SYNTHETIC_REFERENCE", ("기존 사례",))]
-RECURRENCE_WORDS = [("RECURRED", ("재발한", "재발 있", "재발 건", "재발된", "재발 의심", "재발이 의심", "재발 검토")), ("NOT_RECURRED", ("재발 없", "재발하지"))]
+RECURRENCE_WORDS = [("RECURRENCE", ("재발한", "재발 있", "재발 건", "재발된", "재발 의심", "재발이 의심", "재발 검토")), ("NOT_APPLICABLE", ("재발 없", "재발하지"))]
 VALUE_LABELS = {"OPEN": "접수", "RESPONDED": "회신 완료", "CLOSED": "처리 완료", "INSUFFICIENT_INFO": "정보 부족",
                 "UNCLASSIFIED": "미분류", "CLASSIFIED": "분류 완료", "SYNTHETIC_REFERENCE": "기존 사례"}  # same labels as the screen
 OPEN_WORDS = ("열어", "이동", "가줘", "가고", "보여줘", "보여 줘", "띄워", "보고 싶", "보고싶", "확인하고 싶", "확인하고싶", "들어가")
@@ -194,7 +194,7 @@ def plan(message, page, audience, today):
             rec = next((v for v, words in RECURRENCE_WORDS if any(w in t for w in words)), None)
             if rec:
                 query["recurrence"] = rec
-                parts.append("재발 " + ("있음" if rec == "RECURRED" else "없음"))
+                parts.append("재발 " + ("있음" if rec == "RECURRENCE" else "해당 없음"))
             sev = re.search(r"심각도\s*(\d{1,2})\s*(?:점)?\s*(?:이상)?", t)
             if sev and 1 <= int(sev.group(1)) <= 9:
                 query["severity"] = sev.group(1)
