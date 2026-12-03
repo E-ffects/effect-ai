@@ -345,6 +345,35 @@ def test_lookup_same_lot_answers_with_other_returns(monkeypatch):
     assert [e["rma_id"] for e in out["evidence"][:len(rmas)]] == rmas
 
 
+@pytest.mark.parametrize("previous", ["너 뭐 할 수 있어?", "영향 받은 Lot 알려줘"])
+def test_screen_command_after_help_or_lot_answer_navigates(previous):
+    """Production 2026-12-03: after a help (or Lot) answer, "최근 30일 쇼트 불량 목록 보여줘" took that turn's intent and
+    got help again. A screen command is checked before the follow-up rule."""
+    history = [{"role": "user", "text": previous}, {"role": "assistant", "text": "이전 답변"}]
+    out = ask("최근 30일 쇼트 불량 목록 보여줘", history=history)
+    assert out["intent"] == "NAVIGATE" and out["actions"] and out["actions"][0]["path"] == "/rmas"
+
+
+def test_follow_up_after_help_is_not_help():
+    history = [{"role": "user", "text": "너 뭐 할 수 있어?"}, {"role": "assistant", "text": "도움말"}]
+    assert ask("그럼 이 건은?", history=history)["intent"] != "HELP"
+
+
+def test_lookup_same_lot_counts_qa_decisions():
+    """The 5 latest returns of a lot are often still open: the lookup also counts the QA cause decisions on the lot, so
+    the answer does not read as if nothing there was decided (production RMA-09466: 30 decided, answer said none)."""
+    out = ask("같은 Lot에서 다른 반품 또 있어?")
+    assert out["intent"] == "LOOKUP_SAME_LOT"
+    assert "QA가 원인을 판정한 반품은 19건" in out["answer"] and "외층 에칭 잔동 19건" in out["answer"]
+
+
+def test_prior_qa_decision_on_the_lot_is_evidence():
+    """The answer cites the same-lot QA decision ("같은 Lot의 RMA-08668에서 확정"): it is in the evidence too."""
+    out = ask("1순위 원인이 뭐야? 근거도 알려줘")
+    prior = [e for e in out["evidence"] if e["rma_id"] == "RMA-08668"]
+    assert prior and prior[0]["type"] == "RMA" and "외층 에칭 잔동" in prior[0]["label"]
+
+
 def test_lookup_without_llm_uses_keywords_and_template():
     out = ask("같은 Lot에서 다른 반품 또 있어?")
     assert out["status"] == "FALLBACK" and out["intent"] == "LOOKUP_SAME_LOT" and "Lot LT-01603의 다른 반품" in out["answer"]

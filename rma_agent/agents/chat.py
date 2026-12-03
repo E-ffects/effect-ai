@@ -329,6 +329,11 @@ def _rma_facts(intent, rma, analysis, cs, rma_id, extra_similar):
     drafts = result.get("drafts") or {}
     if intent in ("CAUSE", "EVIDENCE", "SUMMARY", "OTHER") and not cs:
         facts["원인 후보"] = _candidates(result, 3 if intent != "SUMMARY" else 2)
+        issue = result.get("existing_issue") or {}
+        if issue.get("base_rma_id"):   # the answer cites it ("같은 Lot의 RMA-08939에서 확정"), so it is evidence too
+            facts["기존 QA 판정"] = {"RMA": issue["base_rma_id"], "원인": issue.get("cause_name"),
+                                  "판정일": (issue.get("decided_at") or "")[:10], "조사": issue.get("investigation_id"),
+                                  "같은 조사 판정 건수": issue.get("related_count")}
         if intent == "EVIDENCE":
             facts["유출 후보"] = [{"유출 원인": e.get("escape_name"), "검사 장비": e.get("equipment_id"), "요약": e.get("summary")}
                               for e in (result.get("escape_candidates") or [])[:2]]
@@ -372,6 +377,10 @@ def _rma_evidence(intent, facts, rma_id, cs):
         for c in facts.get("원인 후보") or []:
             ev.append({"type": "CAUSE_CANDIDATE", "rma_id": rma_id,
                        "label": f"{c['순위']}순위 {c.get('원인')}" + (f" ({c['설비']})" if c.get("설비") not in (None, "특정 불가") else "")})
+        prior = facts.get("기존 QA 판정")
+        if prior:
+            ev.append({"type": "RMA", "rma_id": prior["RMA"],
+                       "label": f"{prior['RMA']} (QA 판정 {prior['판정일']}, {prior.get('원인')})"})
         for lot in (facts.get("영향 후보 Lot") or {}).get("상위") or []:
             ev.append({"type": "LOT", "rma_id": rma_id, "label": f"영향 후보 {lot['Lot']}"})
     for s in facts.get("유사 사례") or []:
@@ -518,10 +527,14 @@ def chat(request):
     history = [{"역할": "사용자" if t.get("role") == "user" else "에이전트", "내용": _short(t.get("text"), 300)}
                for t in (request.get("history") or [])[-HISTORY_TURNS:] if t and t.get("text")]
     intent = intent_of(message)
-    if intent == "OTHER" and history:  # follow-up question ("그럼 2순위는?"): keep the previous topic
+    # A screen command ("최근 30일 쇼트 불량 보여줘") is checked before the follow-up rule: after a help or Lot answer
+    # the command took that turn's intent and was answered as help / a Lot lookup (production, 2026-12-03)
+    command = ui_actions.plan(message, request.get("page"), audience, _today(request)) if intent == "OTHER" else None
+    if intent == "OTHER" and history and not command:  # follow-up question ("그럼 2순위는?"): keep the previous topic
         for turn in reversed(request.get("history") or []):
-            if turn and turn.get("role") == "user" and intent_of(turn.get("text") or "") != "OTHER":
-                intent = intent_of(turn["text"])
+            previous = intent_of(turn.get("text") or "") if turn and turn.get("role") == "user" else "OTHER"
+            if previous not in ("OTHER", "HELP"):   # a help question is not a topic to follow
+                intent = previous
                 break
 
     reply = {"intent": intent, "evidence": [], "suggestions": [], "warnings": [], "actions": []}
@@ -541,7 +554,8 @@ def chat(request):
     patterns_ctx = None if cs else context.get("patterns")
     dashboard_ctx = context.get("dashboard")
     live_ctx = bool(alerts_ctx or patterns_ctx or dashboard_ctx)
-    command = ui_actions.plan(message, request.get("page"), audience, _today(request))
+    if command is None:
+        command = ui_actions.plan(message, request.get("page"), audience, _today(request))
     if command:
         answer_text = command["answer"]
         if alerts_ctx and any(a.get("path") == "/quality/recurrence" for a in command.get("actions") or []):
@@ -798,7 +812,11 @@ def _lookup_template(f):
         return text + "."
     recent = ", ".join(i["RMA"] for i in f.get("최근 반품", [])[:3])
     same = f" (그중 같은 증상 {f['그중 같은 증상']})" if f.get("그중 같은 증상") else ""
-    return f"{f['조회']}은 {f['건수']}{same}이에요." + (f" 최근 반품은 {recent}예요." if recent else "")
+    text = f"{f['조회']}은 {f['건수']}{same}이에요."
+    if f.get("판정 원인별"):
+        causes = ", ".join(f"{c['원인']} {c['건수']}" for c in f["판정 원인별"])
+        text += f" 그중 QA가 원인을 판정한 반품은 {f['그중 QA 원인 판정']}이고, {causes}이에요."
+    return text + (f" 최근 반품은 {recent}예요." if recent else "")
 
 
 def _out_of_scope(scope_type):
