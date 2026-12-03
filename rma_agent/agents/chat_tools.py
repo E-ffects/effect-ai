@@ -5,7 +5,8 @@
     customer       this customer's returns with the same symptom in the last 90 days
     cause_history  corrective actions on the leading cause and how often it came back since
 
-All lookups go through AsOfStore at the analysis time (nothing known later). CS never gets lot / machine / cause
+All lookups go through AsOfStore at the screen's date, never before the analysis time (chat._lookup_as_of): a QA decision or
+corrective action registered after the analysis is seen. "이 원인" is the QA-adopted cause once there is one. CS never gets lot / machine / cause
 lookups. Each returns {"facts": {...}, "evidence": [{"type": "RMA", "rma_id", "label"}]} for the chat answer.
 Which lookup to run: pick() = one small LLM call (pick_llm), keywords (pick_rule) when the LLM is off or fails;
 scripts/exp_chat_tools.py compares the two.
@@ -22,7 +23,7 @@ TOOLS = {
     "same_lot": "같은 Lot의 다른 반품",
     "linked_lots": "같은 설비(원인 공정 ±2일)나 같은 자재 Lot으로 연결된 다른 Lot의 반품",
     "customer": "같은 고객이 최근 90일에 보낸 같은 증상 반품",
-    "cause_history": "1순위 원인의 과거 대책(시행일·내용)과 그 뒤 같은 원인 반품",
+    "cause_history": "이 원인(품질관리자 채택 원인, 없으면 1순위)의 과거 대책(시행일·내용)과 그 뒤 같은 원인 반품",
 }
 CS_TOOLS = set()  # CS: lot, machine and cause details are not shown (Spring filters the same)
 LIMIT = 5
@@ -114,11 +115,29 @@ def _lines(rt, store, rows, title, extra=None, label=None, lots=None):
     return {"facts": facts, "evidence": evidence}
 
 
-def run(tool, rt, rma_id, as_of, result=None):
-    """Run one lookup for the RMA on screen at its analysis time. result: the analysis result (for the leading cause)."""
+ADOPTED = ("APPROVED", "CONFIRMED")   # Spring cause_decision.approval_status that adopts a cause (REJECTED does not)
+
+
+def leading_cause(rt, result=None, decision=None):
+    """"이 원인": the cause QA adopted (Spring cause_decision, APPROVED / CONFIRMED) once there is one, else the
+    analysis' 1st candidate. The 1st candidate was used even after QA adopted another one (BUG-15, 2026-12-03)."""
+    decision = decision or {}
+    code = decision.get("adopted_cause_code")
+    if code and decision.get("approval_status") in ADOPTED:
+        for c in (result or {}).get("cause_candidates") or []:
+            if c.get("cause_code") == code:
+                return {**c, "adopted": True}
+        return {"cause_code": code, "cause_name": rt.masters["causes"].get(code, {}).get("cause_name", code), "adopted": True}
+    return ((result or {}).get("cause_candidates") or [None])[0] or {}
+
+
+def run(tool, rt, rma_id, as_of, result=None, decision=None):
+    """Run one lookup for the RMA on screen. as_of: the analysis time or later (chat.py passes the screen's date, so QA
+    decisions and corrective actions registered after the analysis are seen). result: the analysis result; decision:
+    Spring's cause_decision (the adopted cause is the leading cause)."""
     store = rt.store(as_of, rma_id)
     claim = store.claim(rma_id)
-    top = ((result or {}).get("cause_candidates") or [None])[0] or {}
+    top = leading_cause(rt, result, decision)
     if tool == "same_lot":
         lot = claim.get("lot_id")
         if not lot:
@@ -148,7 +167,9 @@ def run(tool, rt, rma_id, as_of, result=None):
             return {"facts": {"조회": TOOLS[tool], "결과": "1순위 원인이 없어 대책 이력을 찾지 못했어요"}, "evidence": []}
         actions = store.occurrence_actions(code)
         cases = [c for c in store.past_cases() if c.cause_code == code]
-        facts = {"조회": f"{top.get('cause_name')}의 과거 대책과 결과", "대책": [
+        facts = {"조회": f"{top.get('cause_name')}의 과거 대책과 결과",
+                 "기준 원인": f"{top.get('cause_name')} ({'품질관리자 채택 원인' if top.get('adopted') else 'AI 1순위 후보'})",
+                 "대책": [
             {"대책": a["corrective_action_id"], "내용": a["description"], "시행일": (a["implemented_at"] or "시행 전")[:10]}
             for a in actions[-LIMIT:]]}
         if not actions:
