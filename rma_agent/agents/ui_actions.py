@@ -53,7 +53,7 @@ CLASSIFICATION = [("INSUFFICIENT_INFO", ("정보 부족", "정보부족")), ("UN
 RECURRENCE_WORDS = [("RECURRED", ("재발한", "재발 있", "재발 건", "재발된")), ("NOT_RECURRED", ("재발 없", "재발하지"))]
 VALUE_LABELS = {"OPEN": "접수", "RESPONDED": "회신 완료", "CLOSED": "처리 완료", "INSUFFICIENT_INFO": "정보 부족",
                 "UNCLASSIFIED": "미분류", "CLASSIFIED": "분류 완료", "SYNTHETIC_REFERENCE": "기존 사례"}  # same labels as the screen
-OPEN_WORDS = ("열어", "이동", "가줘", "가고", "보여줘", "보여 줘", "띄워", "보고 싶")
+OPEN_WORDS = ("열어", "이동", "가줘", "가고", "보여줘", "보여 줘", "띄워", "보고 싶", "보고싶", "확인하고 싶", "확인하고싶", "들어가")
 TABS = ["즐겨찾기", "재발 검토 요청", "원인 확인 요청", "고위험", "급증"]
 
 
@@ -215,7 +215,7 @@ def plan(message, page, audience, today):
         parts.append("패턴 보고서")
 
     # a command changes something, or asks to open another screen ("재발 관리 열어줘"); a question that only mentions a screen is not one
-    if not parts and not (target != page and any(w in t for w in OPEN_WORDS)):
+    if not parts and not (any(w in t for w in OPEN_WORDS) and (target != page or target == "/quality/recurrence")):
         return None
     summary = " · ".join(parts)
     name = spec["label"]
