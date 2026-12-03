@@ -506,10 +506,15 @@ def chat(request):
                 "model_version": CHAT_VERSION, "elapsed_ms": _ms(started)}
 
     # 모든 페이지(GENERAL·RMA·PATTERN)에서 화면 이동·필터 조작 명령을 지원
+    alerts_ctx = None if cs else context.get("alerts")
     command = ui_actions.plan(message, request.get("page"), audience, _today(request))
     if command:
-        return {**reply, "intent": "NAVIGATE", "status": "ANSWERED", "answer": command["answer"],
-                "actions": command["actions"], "model_version": CHAT_VERSION, "elapsed_ms": _ms(started)}
+        answer_text = command["answer"]
+        if alerts_ctx and any(a.get("path") == "/quality/recurrence" for a in command.get("actions") or []):
+            answer_text = f"{answer_text} {_alert_summary(alerts_ctx)}"
+        return {**reply, "intent": "NAVIGATE", "status": "ANSWERED", "answer": answer_text,
+                "actions": command["actions"], "evidence": _alert_evidence(alerts_ctx) if alerts_ctx else [],
+                "model_version": CHAT_VERSION, "elapsed_ms": _ms(started)}
     if scope_type == "RMA":
         rma, analysis = context.get("rma") or {}, context.get("analysis")
         if not analysis and intent in NEEDS_ANALYSIS:
@@ -531,9 +536,18 @@ def chat(request):
         facts = {"범위": "범용 RMA 어시스턴스 (사내 품질·CS 기준 및 과거 사례 기반)"}
         template = "사내 PCB 품질·CS 기준과 과거 사례를 바탕으로 안내드립니다."
 
+    if alerts_ctx:
+        facts["알림 현황"] = _alert_facts(alerts_ctx)
+        alert_ev = _alert_evidence(alerts_ctx)
+        known = {e["rma_id"] for e in alert_ev if e.get("rma_id")}
+        reply["evidence"] = (alert_ev + [e for e in reply["evidence"] if not e.get("rma_id") or e["rma_id"] not in known])[:EVIDENCE_LIMIT]
+        reply["suggestions"] = [{"task": "ask", "label": "알림 센터 열어줘"}]
+        if scope_type == "GENERAL":
+            template = _alert_template(alerts_ctx)
+
     words = [w for w in domain_words() if scope_type != "GENERAL" or w not in DEICTIC_WORDS]
-    off_topic = intent == "OTHER" and not history and not any(w in message.lower() for w in words)
-    if not off_topic:
+    off_topic = not alerts_ctx and intent == "OTHER" and not history and not any(w in message.lower() for w in words)
+    if not off_topic and not alerts_ctx:
         hint = ((context.get("rma") or {}).get("symptom") or {}).get("minor_name") if scope_type == "RMA" else \
             (context.get("pattern") or {}).get("title") if scope_type == "PATTERN" else None
         rag_intent = intent if (scope_type != "GENERAL" or intent in RETRIEVE) else "OTHER"
@@ -599,6 +613,59 @@ def _lookup(message, rma_id, analysis):
         log.info("chat lookup %s skipped for %s: %s", tool, rma_id, exc)
         return None
     return {"tool": tool, **out}
+
+
+def _alert_facts(alerts):
+    out = {"미확인 총 건수": alerts.get("unread", 0)}
+    by_type = {k: v for k, v in (alerts.get("unread_by_type") or {}).items() if v}
+    if by_type:
+        out["유형별 미확인"] = by_type
+    if alerts.get("starred_count"):
+        out["즐겨찾기 건수"] = alerts["starred_count"]
+    recent = []
+    for item in (alerts.get("recent_unread") or [])[:5]:
+        row = {k: v for k, v in {
+            "유형": item.get("type"),
+            "대상": item.get("rma_id") or item.get("target_label"),
+            "사유": item.get("reason"),
+            "먼저 확인": item.get("check_items"),
+        }.items() if v}
+        if row:
+            recent.append(row)
+    if recent:
+        out["최근 미확인 알림"] = recent
+    return out
+
+
+def _alert_summary(alerts):
+    unread = alerts.get("unread", 0)
+    if not unread:
+        return "현재 미확인 알림은 없습니다."
+    by_type = [f"{k} {v}건" for k, v in (alerts.get("unread_by_type") or {}).items() if v]
+    detail = f" ({', '.join(by_type)})" if by_type else ""
+    return f"현재 미확인 알림은 총 {unread}건{detail}입니다."
+
+
+def _alert_template(alerts):
+    base = _alert_summary(alerts)
+    recent = alerts.get("recent_unread") or []
+    if not recent:
+        return base
+    top = ", ".join(f"[{i.get('type')}] {i.get('rma_id') or i.get('target_label')}" for i in recent[:3] if i.get("rma_id") or i.get("target_label"))
+    return f"{base} 최근 항목은 {top}입니다." if top else base
+
+
+def _alert_evidence(alerts):
+    out, seen = [], set()
+    for item in (alerts.get("recent_unread") or [])[:EVIDENCE_LIMIT]:
+        rma_id = item.get("rma_id")
+        if not rma_id and item.get("target_label"):
+            m = re.search(r"\b(RMA-\d+)\b", str(item["target_label"]).upper())
+            rma_id = m.group(1) if m else None
+        if rma_id and rma_id not in seen:
+            seen.add(rma_id)
+            out.append({"type": "RMA", "rma_id": rma_id, "label": f"[{item.get('type', '알림')}] {rma_id}"})
+    return out
 
 
 def _lookup_template(f):
