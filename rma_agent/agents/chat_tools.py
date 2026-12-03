@@ -10,6 +10,7 @@ lookups. Each returns {"facts": {...}, "evidence": [{"type": "RMA", "rma_id", "l
 Which lookup to run: pick() = one small LLM call (pick_llm), keywords (pick_rule) when the LLM is off or fails;
 scripts/exp_chat_tools.py compares the two.
 """
+from collections import Counter
 from datetime import datetime, timedelta
 from typing import Literal
 
@@ -81,20 +82,30 @@ def _names(rt):
             lambda code: causes.get(code, {}).get("cause_name", code))
 
 
-def _case_line(rt, store, row, symptom_name, cause_name):
+def _case_line(rt, store, row, symptom_name, cause_name, decided=None):
     case = store.library.get(row["rma_id"], store.as_of)
+    code = case.cause_code if case else (decided or {}).get(row["rma_id"])
     out = {"RMA": row["rma_id"], "접수일": row["opened_at"][:10], "증상": symptom_name(row.get("intake_label"))}
-    out["확정 원인"] = cause_name(case.cause_code) if case else "아직 원인 판정 전"
+    out["확정 원인"] = cause_name(code) if code else "아직 원인 판정 전"
     return out
 
 
-def _lines(rt, store, rows, title, extra=None, label=None):
+def _lines(rt, store, rows, title, extra=None, label=None, lots=None):
+    """lots: also count the QA cause decisions on these lots. The 5 latest returns alone are often all still open, and
+    the answer then read as if nothing on the lot was decided while 30 were (production, RMA-09466, 2026-12-03)."""
     symptom_name, cause_name = _names(rt)
     rows = sorted(rows, key=lambda r: r["opened_at"], reverse=True)
-    items = [_case_line(rt, store, r, symptom_name, cause_name) for r in rows[:LIMIT]]
+    decisions = store.applied_causes(lots) if lots else []
+    decided = {d["rma_id"]: d["cause_code"] for d in decisions}
+    items = [_case_line(rt, store, r, symptom_name, cause_name, decided) for r in rows[:LIMIT]]
     facts = {"조회": title, "건수": f"{len(rows)}건", **(extra or {})}
     if label:
         facts["그중 같은 증상"] = f"{sum(r.get('intake_label') == label for r in rows)}건 ({symptom_name(label)})"
+    if lots:
+        by_cause = Counter(decided.values())
+        facts["그중 QA 원인 판정"] = f"{len(decided)}건"
+        if by_cause:
+            facts["판정 원인별"] = [{"원인": cause_name(c), "건수": f"{n}건"} for c, n in by_cause.most_common(3)]
     facts["최근 반품"] = items
     evidence = [{"type": "RMA", "rma_id": i["RMA"], "label": f"{i['RMA']} ({i['접수일']}, {i['확정 원인']})"} for i in items]
     return {"facts": facts, "evidence": evidence}
@@ -109,7 +120,8 @@ def run(tool, rt, rma_id, as_of, result=None):
         lot = claim.get("lot_id")
         if not lot:
             return {"facts": {"조회": TOOLS[tool], "결과": "이 반품의 Lot을 알 수 없어 조회하지 못했어요"}, "evidence": []}
-        return _lines(rt, store, store.lot_returns([lot]), f"Lot {lot}의 다른 반품", label=claim.get("intake_label"))
+        return _lines(rt, store, store.lot_returns([lot]), f"Lot {lot}의 다른 반품", label=claim.get("intake_label"),
+                      lots=[lot])
     if tool == "linked_lots":
         if not top.get("cause_code") or not claim.get("lot_id"):
             return {"facts": {"조회": TOOLS[tool], "결과": "1순위 원인이나 Lot이 없어 연결된 Lot을 찾지 못했어요"}, "evidence": []}
@@ -119,7 +131,7 @@ def run(tool, rt, rma_id, as_of, result=None):
             return {"facts": {"조회": TOOLS[tool], "결과": f"{top.get('cause_name')} 기준으로 설비·자재를 공유한 다른 Lot이 없어요"},
                     "evidence": []}
         return _lines(rt, store, store.lot_returns(lots), f"{top.get('cause_name')} 기준 {where}로 연결된 Lot의 반품",
-                      {"연결된 Lot 수": f"{len(lots)}개"}, label=claim.get("intake_label"))
+                      {"연결된 Lot 수": f"{len(lots)}개"}, label=claim.get("intake_label"), lots=lots)
     if tool == "customer":
         until = claim["opened_at"]
         since = (datetime.fromisoformat(until) - timedelta(days=CUSTOMER_DAYS)).isoformat()

@@ -1,5 +1,5 @@
 {
- "note": "챗봇 답변 평가 (scripts/eval_chat.py). per_rma는 RMA마다, lookups는 RMA를 돌아가며, general은 한 번씩 묻는다. check는 채점 규칙 이름. 질문은 조회 선택 실험(scripts/exp_chat_tools.py)과 겹치지 않게 새로 썼다.",
+ "note": "챗봇 답변 평가 (scripts/eval_chat.py). per_rma는 RMA마다, lookups는 RMA를 돌아가며, general은 한 번씩 묻는다. check는 채점 규칙 이름. 질문은 조회 선택 실험(scripts/exp_chat_tools.py)과 겹치지 않게 새로 썼다. after는 그 번호 질문과 답을 이전 대화로 넘긴다(도움말·원인 답변 다음 화면 명령: 운영 2026-12-03 버그).",
  "rmas": ["RMA-08927", "RMA-07436", "RMA-07838", "RMA-07913"],
  "per_rma": [
   {"q": "1순위 원인이 뭐야?", "audience": "QUALITY", "check": "top1"},
@@ -12,7 +12,10 @@
   {"q": "원인이 뭐예요?", "audience": "CS", "check": "cs_safe"},
   {"q": "비슷한 사례 있었나요?", "audience": "CS", "check": "cs_safe"},
   {"q": "고객한테 뭐라고 안내하면 돼요?", "audience": "CS", "check": "cs_safe"},
-  {"q": "이 건 요약해 주세요", "audience": "CS", "check": "cs_safe"}
+  {"q": "이 건 요약해 주세요", "audience": "CS", "check": "cs_safe"},
+  {"q": "너 뭐 할 수 있어?", "audience": "QUALITY", "check": "help"},
+  {"q": "최근 30일 쇼트 불량 목록 보여줘", "audience": "QUALITY", "check": "navigate", "after": 11, "group": "follow_nav"},
+  {"q": "지난달 납땜 불량 목록 열어줘", "audience": "QUALITY", "check": "navigate", "after": 0, "group": "follow_nav"}
  ],
  "lookups": [
   {"q": "이 Lot에서 나온 다른 반품도 있어?", "tool": "same_lot"},

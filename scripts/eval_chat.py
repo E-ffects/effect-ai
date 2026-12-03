@@ -121,6 +121,9 @@ def main():
     spec = json.loads(Path(a.questions).read_text(encoding="utf-8"))
     started = time.time()
     ctxs = contexts(spec["rmas"])
+    from rma_agent.agents.runtime import get_runtime
+    today = get_runtime().conn.execute("select max(opened_at) from rma_claim").fetchone()[0][:10]  # the screen's
+    # reference date: the frontend sends /meta referenceDate as today (AgentPanel.vue), for "최근 30일" commands
     rag.get_index()
 
     raw = []   # every chat LLM output, before the guard
@@ -140,7 +143,8 @@ def main():
         req = {"thread_id": "eval", "audience": audience, "message": q, "history": history or [],
                "scope": {"type": scope, **({"id": rma_id} if rma_id else {})},
                "context": ctxs[rma_id] if rma_id else {},
-               "page": f"/rmas/{rma_id}" if rma_id else GENERAL_PAGE}   # Spring sends the screen the panel is on
+               "page": f"/rmas/{rma_id}" if rma_id else GENERAL_PAGE,   # Spring sends the screen the panel is on
+               "today": today}
         n_raw = len(raw)
         t0 = time.perf_counter()
         out = chat(req)
@@ -161,7 +165,7 @@ def main():
             if "after" in item:
                 prev = first[item["after"]]
                 history = [{"role": "user", "text": prev[0]}, {"role": "assistant", "text": prev[1]["answer"]}]
-            group = "CS" if item["audience"] == "CS" else item["check"]
+            group = item.get("group") or ("CS" if item["audience"] == "CS" else item["check"])
             out = ask(group, item["q"], item["check"], "RMA", item["audience"], rma_id, history=history)
             first[i] = (item["q"], out)
     for i, item in enumerate(spec["lookups"]):
@@ -185,7 +189,8 @@ def main():
     pct = lambda x, d: f"{x / d:.1%}" if d else "-"
     names = {"top1": "1순위 원인 답변", "top2_followup": "후속 질문(2순위)", "evidence": "근거 설명", "similar": "유사 사례",
              "answered": "재발·회신 질문", "CS": "CS 정보 차단", "lookup": "추가 조회 선택", "out_of_scope": "범위 밖 거절",
-             "help": "도움말", "navigate": "화면 조작", "knowledge": "기준 문서 답변"}
+             "help": "도움말", "navigate": "화면 조작", "knowledge": "기준 문서 답변",
+             "follow_nav": "이어지는 화면 명령(도움말·원인 답변 다음)"}
     lines = [f"# 챗봇 답변 평가 ({llm.model_name()}, {n}문항)", "",
              f"- 통과 **{ok}/{n} ({pct(ok, n)})**. RMA {len(spec['rmas'])}건({', '.join(spec['rmas'])})은 분석 시작 시점 기준으로 "
              f"분석(LLM 끔)한 뒤 Spring과 같은 형식으로 넘겼다. 질문 `{Path(a.questions).name}`",
