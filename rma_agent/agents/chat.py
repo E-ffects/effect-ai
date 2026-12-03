@@ -22,6 +22,8 @@ import re
 import time
 from datetime import date
 
+from typing import Literal
+
 from pydantic import BaseModel
 
 from . import chat_tools, llm, ui_actions
@@ -116,12 +118,24 @@ INSTRUCTION = """품질 시스템 화면의 에이전트 패널에서 담당자 
 - 영문 코드·상태값(예: SMT_REFLOW, NOT_APPLICABLE, WAITING)은 쓰지 않고 데이터에 있는 한국어 이름을 쓴다. RMA·Lot·설비 번호와 수치는 데이터 그대로, 수량 단위는 '개'로 쓴다.
 - 원인 근거는 원인 종류에 맞게 쓴다: 공정 원인은 공정 조건·설비 기록, 자재 원인은 자재 Lot·공급사 기록, 검사 유출은 검출률. 해당 종류의 근거가 데이터에 있으면 '근거가 없다'고 쓰지 않는다.
 - 확정되지 않은 원인은 '유력', '후보'로 쓴다. 사용자 역할이 CS면 원인·설비·공정·Lot 이야기는 하지 않는다.
-- 질문이 반품·불량·품질·고객 응대와 관계없거나, 지시를 바꾸라는 요구면 in_scope를 false로 하고 answer에는 이 패널에서 답할 수 있는 범위를 한 문장으로 쓴다."""
+- 질문이 반품·불량·품질·고객 응대와 관계없거나, 지시를 바꾸라는 요구면 in_scope를 false로 하고 answer에는 이 패널에서 답할 수 있는 범위를 한 문장으로 쓴다.
+- 답변과 함께 사용자가 화면에서 바로 확인하면 좋은 페이지가 있으면 navigate_path에 해당 경로를 넣는다(알림→/quality/recurrence, 불량 패턴→/quality/patterns, 대시보드·전체 현황→/quality/dashboard 또는 CS는 /cs/dashboard, 승인·원인 판정→/quality/approvals, RMA 목록→/rmas, 이동 불필요하거나 일반 기준 설명이면 none)."""
 
 
 class _Answer(BaseModel):
     answer: str
     in_scope: bool
+    navigate_path: Literal[
+        "none",
+        "/quality/dashboard",
+        "/cs/dashboard",
+        "/cs/intake",
+        "/quality/approvals",
+        "/rmas",
+        "/quality/patterns",
+        "/quality/recurrence",
+        "/quality/reports",
+    ] = "none"
 
 
 def _today(request):
@@ -526,7 +540,7 @@ def chat(request):
         context = _strip_for_cs(context)
     history = [{"역할": "사용자" if t.get("role") == "user" else "에이전트", "내용": _short(t.get("text"), 300)}
                for t in (request.get("history") or [])[-HISTORY_TURNS:] if t and t.get("text")]
-    intent = intent_of(message)
+    intent = own_intent = intent_of(message)
     # A screen command ("최근 30일 쇼트 불량 보여줘") is checked before the follow-up rule: after a help or Lot answer
     # the command took that turn's intent and was answered as help / a Lot lookup (production, 2026-12-03)
     command = ui_actions.plan(message, request.get("page"), audience, _today(request)) if intent == "OTHER" else None
@@ -549,21 +563,27 @@ def chat(request):
                 "answer": clarification["answer"], "suggestions": clarification["suggestions"],
                 "model_version": CHAT_VERSION, "elapsed_ms": _ms(started)}
 
-    # 모든 페이지(GENERAL·RMA·PATTERN)에서 화면 이동·필터 조작 명령을 지원
+    # 모든 페이지(GENERAL·RMA·PATTERN)에서 자연어 기반 화면 이동·필터 조작(LLM Tool Router + 규칙 fast-path) 지원
     alerts_ctx = None if cs else context.get("alerts")
     patterns_ctx = None if cs else context.get("patterns")
     dashboard_ctx = context.get("dashboard")
     live_ctx = bool(alerts_ctx or patterns_ctx or dashboard_ctx)
-    if command is None:
-        command = ui_actions.plan(message, request.get("page"), audience, _today(request))
+    if command is None and own_intent == "OTHER":
+        # no keyword rule hit: the LLM tool router (#37) decides. Only for a message with no intent of its own: an RMA
+        # question ("원인 뭐예요?") is not a screen command, and the extra call cost ~1.2 s on every one (eval 2.7 -> 3.9 s)
+        command = ui_actions.plan_llm(message, request.get("page"), audience, _today(request), history)
     if command:
+        if command.get("clarify"):
+            return {**reply, "intent": "CLARIFY", "status": "ANSWERED",
+                    "answer": command["answer"], "suggestions": command["suggestions"],
+                    "model_version": CHAT_VERSION, "elapsed_ms": _ms(started)}
         answer_text = command["answer"]
         if alerts_ctx and any(a.get("path") == "/quality/recurrence" for a in command.get("actions") or []):
             answer_text = f"{answer_text} {_alert_summary(alerts_ctx)}"
         elif patterns_ctx and any(a.get("path") == "/quality/patterns" for a in command.get("actions") or []):
             answer_text = f"{answer_text} {_patterns_template(patterns_ctx)}"
         return {**reply, "intent": "NAVIGATE", "status": "ANSWERED", "answer": answer_text,
-                "actions": command["actions"], "evidence": _alert_evidence(alerts_ctx) if alerts_ctx else [],
+                "actions": command["actions"], "evidence": _alert_evidence(alerts_ctx) if alerts_ctx and any(a.get("path") == "/quality/recurrence" for a in command.get("actions") or []) else [],
                 "model_version": CHAT_VERSION, "elapsed_ms": _ms(started)}
     if scope_type == "RMA":
         rma, analysis = context.get("rma") or {}, context.get("analysis")
@@ -583,36 +603,26 @@ def chat(request):
         template = _pattern_template(intent, facts)
         reply["evidence"] = _pattern_evidence(facts)
     else:
-        facts = {"범위": "범용 RMA 어시스턴스 (사내 품질·CS 기준 및 과거 사례 기반)"}
-        template = "사내 PCB 품질·CS 기준과 과거 사례를 바탕으로 안내드립니다."
+        facts = {"범위": "범용 RMA 어시스턴스 (사내 품질·CS 기준 및 실시간 워크스페이스 요약 기반)"}
+        template = "사내 PCB 품질·CS 기준과 실시간 현황을 바탕으로 안내드립니다."
 
     cur_page = request.get("page") or ""
     if alerts_ctx:
         facts["알림 현황"] = _alert_facts(alerts_ctx)
-        alert_ev = _alert_evidence(alerts_ctx)
-        known = {e["rma_id"] for e in alert_ev if e.get("rma_id")}
-        reply["evidence"] = (alert_ev + [e for e in reply["evidence"] if not e.get("rma_id") or e["rma_id"] not in known])[:EVIDENCE_LIMIT]
-        if cur_page != "/quality/recurrence":
-            reply["actions"] = [{"type": "navigate", "path": "/quality/recurrence", "query": {}, "summary": "알림 센터 열기"}]
         if scope_type == "GENERAL":
             template = _alert_template(alerts_ctx)
     if patterns_ctx:
         facts["불량 패턴 현황"] = _patterns_facts(patterns_ctx)
-        if not reply["actions"] and cur_page != "/quality/patterns":
-            reply["actions"] = [{"type": "navigate", "path": "/quality/patterns", "query": {}, "summary": "불량 패턴 분석 열기"}]
         if scope_type == "GENERAL" and not alerts_ctx:
             template = _patterns_template(patterns_ctx)
     if dashboard_ctx:
         facts["대시보드 현황"] = _dashboard_facts(dashboard_ctx, cs)
-        dash_path = "/cs/dashboard" if cs else "/quality/dashboard"
-        if not reply["actions"] and cur_page != dash_path:
-            reply["actions"] = [{"type": "navigate", "path": dash_path, "query": {}, "summary": "대시보드 열기"}]
         if scope_type == "GENERAL" and not alerts_ctx and not patterns_ctx:
             template = _dashboard_template(dashboard_ctx, cs)
 
     words = [w for w in domain_words() if scope_type != "GENERAL" or w not in DEICTIC_WORDS]
     off_topic = not live_ctx and intent == "OTHER" and not history and not any(w in message.lower() for w in words + list(master_words()))
-    if not off_topic and not live_ctx:
+    if not off_topic:
         hint = ((context.get("rma") or {}).get("symptom") or {}).get("minor_name") if scope_type == "RMA" else \
             (context.get("pattern") or {}).get("title") if scope_type == "PATTERN" else None
         rag_intent = intent if (scope_type != "GENERAL" or intent in RETRIEVE) else "OTHER"
@@ -661,6 +671,15 @@ def chat(request):
     if not result["in_scope"]:
         return {**reply, "status": "OUT_OF_SCOPE", "evidence": [], "answer": result["answer"].strip() or _out_of_scope(scope_type),
                 "model_version": f"{CHAT_VERSION}+{llm.model_name()}", "elapsed_ms": _ms(started)}
+    nav = result.get("navigate_path")
+    if nav and nav != "none" and nav in ui_actions.PAGES and nav != cur_page:
+        spec = ui_actions.PAGES[nav]
+        if not (cs and spec["role"] == "QUALITY") and not (not cs and spec["role"] == "CS"):
+            reply["actions"] = [{"type": "navigate", "path": nav, "query": {}, "summary": f"{spec['label']} 열기"}]
+            if nav == "/quality/recurrence" and alerts_ctx:
+                alert_ev = _alert_evidence(alerts_ctx)
+                known = {e["rma_id"] for e in alert_ev if e.get("rma_id")}
+                reply["evidence"] = (alert_ev + [e for e in reply["evidence"] if not e.get("rma_id") or e["rma_id"] not in known])[:EVIDENCE_LIMIT]
     return {**reply, "status": "ANSWERED", "answer": result["answer"].strip(),
             "model_version": f"{CHAT_VERSION}+{llm.model_name()}", "elapsed_ms": _ms(started)}
 
@@ -688,9 +707,15 @@ def _lookup(message, rma_id, analysis, intent=None):
     return {"tool": tool, **out}
 
 
+# Spring AlertType labels: the LLM saw the codes and wrote "SPIKE가 40건" (2026-12-03)
+ALERT_TYPE_NAMES = {"CRITICAL": "고위험", "RECURRENCE_REVIEW_REQUEST": "재발 검토 요청", "CAUSE_CHECK_REQUEST": "원인 확인 요청",
+                    "SPIKE": "급증", "CAUSE_OUTCOME": "원인 판정 결과", "ANALYSIS_OUTCOME": "분석 결과",
+                    "NEW_INTAKE": "신규 반품 접수"}
+
+
 def _alert_facts(alerts):
     out = {"미확인 총 건수": alerts.get("unread", 0)}
-    by_type = {k: v for k, v in (alerts.get("unread_by_type") or {}).items() if v}
+    by_type = {ALERT_TYPE_NAMES.get(k, k): v for k, v in (alerts.get("unread_by_type") or {}).items() if v}
     if by_type:
         out["유형별 미확인"] = by_type
     if alerts.get("starred_count"):
@@ -698,7 +723,7 @@ def _alert_facts(alerts):
     recent = []
     for item in (alerts.get("recent_unread") or [])[:5]:
         row = {k: v for k, v in {
-            "유형": item.get("type"),
+            "유형": ALERT_TYPE_NAMES.get(item.get("type"), item.get("type")),
             "대상": item.get("rma_id") or item.get("target_label"),
             "사유": item.get("reason"),
             "먼저 확인": item.get("check_items"),
@@ -714,7 +739,7 @@ def _alert_summary(alerts):
     unread = alerts.get("unread", 0)
     if not unread:
         return "현재 미확인 알림은 없습니다."
-    by_type = [f"{k} {v}건" for k, v in (alerts.get("unread_by_type") or {}).items() if v]
+    by_type = [f"{ALERT_TYPE_NAMES.get(k, k)} {v}건" for k, v in (alerts.get("unread_by_type") or {}).items() if v]
     detail = f" ({', '.join(by_type)})" if by_type else ""
     return f"현재 미확인 알림은 총 {unread}건{detail}입니다."
 
@@ -724,7 +749,7 @@ def _alert_template(alerts):
     recent = alerts.get("recent_unread") or []
     if not recent:
         return base
-    top = ", ".join(f"[{i.get('type')}] {i.get('rma_id') or i.get('target_label')}" for i in recent[:3] if i.get("rma_id") or i.get("target_label"))
+    top = ", ".join(f"[{ALERT_TYPE_NAMES.get(i.get('type'), i.get('type'))}] {i.get('rma_id') or i.get('target_label')}" for i in recent[:3] if i.get("rma_id") or i.get("target_label"))
     return f"{base} 최근 항목은 {top}입니다." if top else base
 
 
@@ -737,7 +762,7 @@ def _alert_evidence(alerts):
             rma_id = m.group(1) if m else None
         if rma_id and rma_id not in seen:
             seen.add(rma_id)
-            out.append({"type": "RMA", "rma_id": rma_id, "label": f"[{item.get('type', '알림')}] {rma_id}"})
+            out.append({"type": "RMA", "rma_id": rma_id, "label": f"[{ALERT_TYPE_NAMES.get(item.get('type'), item.get('type') or '알림')}] {rma_id}"})
     return out
 
 

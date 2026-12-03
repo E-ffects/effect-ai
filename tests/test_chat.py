@@ -354,6 +354,29 @@ def test_screen_command_after_help_or_lot_answer_navigates(previous):
     assert out["intent"] == "NAVIGATE" and out["actions"] and out["actions"][0]["path"] == "/rmas"
 
 
+def test_general_question_after_greeting_uses_the_screen_data(monkeypatch):
+    """Production 2026-12-03: "안녕" (help) then "지금 뭐가 가장 큰 문제야?" got the help text again. It is answered from
+    the data Spring attaches on the general screen, with alert types as Korean names (not SPIKE)."""
+    seen = {}
+
+    def fake(task, instruction, facts, schema):
+        if task == "chat":
+            seen.update(facts)
+            return {"answer": "전기적 불량이 가장 많아요.", "in_scope": True}
+        return {"mode": "none"} if task == "ui_route" else {}
+
+    monkeypatch.setattr(llm, "model_name", lambda: "fake:model")
+    monkeypatch.setattr(llm, "generate", fake)
+    ctx = {"dashboard": {"received": 1077, "defects": [{"defect_type": "전기적 불량", "count": 617}]},
+           "alerts": {"unread": 43, "unread_by_type": {"SPIKE": 40, "CRITICAL": 3},
+                      "recent_unread": [{"type": "SPIKE", "rma_id": "RMA-09516", "reason": "62건 증가"}]}}
+    history = [{"role": "user", "text": "안녕"}, {"role": "assistant", "text": "도움말"}]
+    out = ask("지금 뭐가 가장 큰 문제야?", history=history, context=ctx, scope={"type": "GENERAL"})
+    assert out["intent"] != "HELP" and out["answer"] == "전기적 불량이 가장 많아요."
+    data = json.dumps(seen["데이터"], ensure_ascii=False)
+    assert "급증" in data and "SPIKE" not in data and "SPIKE" not in json.dumps(out["evidence"])
+
+
 def test_follow_up_after_help_is_not_help():
     history = [{"role": "user", "text": "너 뭐 할 수 있어?"}, {"role": "assistant", "text": "도움말"}]
     assert ask("그럼 이 건은?", history=history)["intent"] != "HELP"
