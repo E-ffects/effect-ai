@@ -194,6 +194,7 @@ def plan_and_run(message, history, screen, facts, audience, today, rt, deadline)
     results, evidence, tools = [], [], []
     # Return numbers in the question are looked up without asking the planner (it skipped "RMA-07436 원인 뭐였어?")
     named = list(dict.fromkeys(f"RMA-{int(n):05d}" for n in RMA_ID.findall(message)))[:MAX_CALLS]
+    looked_up = set(named)
     for rma_id in named:
         out = rma_info(rma_id, rt, today, cs)
         results.append(out["facts"])
@@ -243,6 +244,10 @@ def plan_and_run(message, history, screen, facts, audience, today, rt, deadline)
         if not calls:
             break
         for call in calls:
+            if call.get("tool") == "rma_info" and _rma_key(call.get("rma_id")) in looked_up:
+                continue   # the number in the question was looked up already: the planner asked for it again (BUG-18)
+            if call.get("tool") == "rma_info":
+                looked_up.add(_rma_key(call.get("rma_id")))
             try:
                 out = run(call, rt, today, cs)
             except Exception as exc:   # a bad argument or a DB error: that call is skipped, the answer goes on
@@ -256,6 +261,12 @@ def plan_and_run(message, history, screen, facts, audience, today, rt, deadline)
     if not results:
         return None
     return {"facts": results, "evidence": evidence, "tools": tools}
+
+
+def _rma_key(raw):
+    """The RMA number as rma_info normalises it ("rma7436" -> "RMA-07436")."""
+    m = RMA_ID.search(raw or "")
+    return f"RMA-{int(m.group(1)):05d}" if m else (raw or "").strip().upper()
 
 
 def _keys(facts):

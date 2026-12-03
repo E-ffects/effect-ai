@@ -614,8 +614,44 @@ def _pattern_template(intent, facts):
 
 
 # ---------- entry point
+# Evidence that carries the screen's own RMA number but is not about that return as a whole (a cause candidate, a lot):
+# these are told apart by their label, not by the number
+SCREEN_EVIDENCE = ("CAUSE_CANDIDATE", "LOT")
+
+
+def _richer(a, b):
+    """The label that says more: more parts in brackets ("RMA-1 (날짜, 증상, 원인)" over "RMA-1 (날짜 접수)"), then longer."""
+    return max((a or "", b or ""), key=lambda s: (s.count(",") + s.count("·"), len(s)))
+
+
+def _dedupe_evidence(items):
+    """One entry per return: the same RMA came twice from the lookups ("RMA-10618 (...)" x2, BUG-18 2026-12-03).
+    Keeps the first position and the richer label; other evidence is dropped only when type and label repeat."""
+    out, at = [], {}
+    for e in items or []:
+        if e.get("rma_id") and e.get("type") not in SCREEN_EVIDENCE:
+            key = ("RMA", e["rma_id"])
+        else:
+            key = (e.get("type"), e.get("label"))
+        if key in at:
+            kept = out[at[key]]
+            kept["label"] = _richer(kept.get("label"), e.get("label"))
+            continue
+        at[key] = len(out)
+        out.append(dict(e))
+    return out[:EVIDENCE_LIMIT]
+
+
 def chat(request):
-    """Answer one chat message. request: the Spring ChatRequest as a dict (snake_case). Returns the ChatReply dict."""
+    """Answer one chat message. request: the Spring ChatRequest as a dict (snake_case). Returns the ChatReply dict.
+    Every path's evidence is de-duplicated here, once, after all sources were joined."""
+    reply = _answer(request)
+    if reply.get("evidence"):
+        reply["evidence"] = _dedupe_evidence(reply["evidence"])
+    return reply
+
+
+def _answer(request):
     started = time.perf_counter()
     message = (request.get("message") or "").strip()
     audience = request.get("audience")
