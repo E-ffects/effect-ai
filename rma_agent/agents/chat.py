@@ -644,8 +644,12 @@ def chat(request):
     # "회신 전 RMA 몇 건이야?" (intent REPLY): counted by the RMA list, which has the CS status the AI's DB lacks
     screen_count = scope.get("type") == "GENERAL" and any(w in message for w in ("몇", "건수")) \
         and any(w in message for w in chat_agent.SCREEN_ONLY_FILTERS)
+    routed = chat_agent.has_route_word(message)   # no command word: an answer, never a screen change
+    # "알림 및 재발 관리 화면 열어줘", "원인 판정 화면으로 이동": a topic word made it a recurrence / cause question and
+    # the screen stayed. A screen word routes it on the general screen (not on an RMA screen: "근거 보여줘" is its own)
+    screen_word = scope.get("type") == "GENERAL" and any(w in message for w in ("화면", "열어", "이동", "띄워", "가줘", "가 줘", "목록"))
     command = ui_actions.plan(message, request.get("page"), audience, _today(request)) \
-        if (intent == "OTHER" or screen_count) and not data_question else None
+        if (((intent == "OTHER" or screen_word) and routed) or screen_count) and not data_question else None
     if intent == "OTHER" and history and not command:  # follow-up question ("그럼 2순위는?"): keep the previous topic
         for turn in reversed(request.get("history") or []):
             previous = intent_of(turn.get("text") or "") if turn and turn.get("role") == "user" else "OTHER"
@@ -670,9 +674,8 @@ def chat(request):
         kind, answer, page = rule
         asks = _greeting(scope_type, scope, context, cs)[1] if kind in ("THANKS", "ACK", "VAGUE", "COMPLAINT", "INSULT", "SELF") else []
         spec = ui_actions.PAGES.get(page or "")
-        if spec and (spec["role"] in (None, audience)) and page != request.get("page"):
-            asks = [f"{spec['label']} 화면 열어줘"]
-        return {**reply, "intent": kind, "status": "ANSWERED", "answer": answer,
+        buttons = [_page_button(page)] if spec and (spec["role"] in (None, audience)) and page != request.get("page") else []
+        return {**reply, "intent": kind, "status": "ANSWERED", "answer": answer, "actions": buttons,
                 "suggestions": [{"task": "ask", "label": a} for a in asks], "model_version": CHAT_VERSION,
                 "elapsed_ms": _ms(started)}
     if intent == "HELP":
@@ -707,7 +710,7 @@ def chat(request):
     live_ctx = bool(alerts_ctx or patterns_ctx or dashboard_ctx)
     if terms:
         command = None
-    elif command is None and own_intent == "OTHER" and not data_question:
+    elif command is None and own_intent == "OTHER" and not data_question and routed:
         # no keyword rule hit: the LLM tool router (#37) decides. Only for a message with no intent of its own: an RMA
         # question ("원인 뭐예요?") is not a screen command, and the extra call cost ~1.2 s on every one (eval 2.7 -> 3.9 s)
         command = ui_actions.plan_llm(message, request.get("page"), audience, _today(request), history)
@@ -726,6 +729,19 @@ def chat(request):
             answer_text = f"{answer_text} {_patterns_template(patterns_ctx)}"
         return {**reply, "intent": "NAVIGATE", "status": "ANSWERED", "answer": answer_text,
                 "actions": command["actions"], "evidence": _alert_evidence(alerts_ctx) if alerts_ctx and any(a.get("path") == "/quality/recurrence" for a in command.get("actions") or []) else [],
+                "model_version": CHAT_VERSION, "elapsed_ms": _ms(started)}
+    if scope_type == "GENERAL" and not alerts_ctx and "알림" in message:
+        # no alert list came with the request: say so every time instead of passing return totals off as alerts
+        if cs:
+            answer_text = "재발 알림은 품질관리자 화면(알림 및 재발 관리)에서 관리해요. CS 화면에서는 RMA 조회에서 건별 진행 상태를 보시면 돼요."
+            buttons, page_buttons = [{"task": "ask", "label": "회신 전 RMA 목록 보여줘"}], []
+        else:
+            answer_text = ("지금 받은 자료에는 알림 목록이 없어서 알림 건수는 말씀드리기 어려워요. "
+                           "알림 및 재발 관리 화면에서 고위험·재발 검토 요청·원인 확인 요청·급증 탭별로 보실 수 있어요.")
+            buttons = []
+            page_buttons = [] if request.get("page") == "/quality/recurrence" else [_page_button("/quality/recurrence")]
+        return {**reply, "intent": "OTHER", "status": "ANSWERED", "answer": answer_text, "suggestions": buttons,
+                "actions": page_buttons,
                 "model_version": CHAT_VERSION, "elapsed_ms": _ms(started)}
     if scope_type == "RMA":
         rma, analysis = context.get("rma") or {}, context.get("analysis")
@@ -858,22 +874,34 @@ def chat(request):
                 "model_version": f"{CHAT_VERSION}+{llm.model_name()}", "elapsed_ms": _ms(started)}
     # a data answer stays on the screen: the LLM added a jump to the RMA list to 3 of 5 "반품 건수" answers (2026-12-03)
     nav = None if data else result.get("navigate_path")
-    # RMA·PATTERN 상세 화면을 보고 있을 때는 현재 대상 질문("이거뭔데" 등)에 다른 페이지로 이탈하지 않도록 자동 이동을 막는다
+    # The page the answer points to is a button, not a jump (a question never changes the screen; agreed with the
+    # frontend 2026-12-03): an "auto": false action, shown under the reply.
     if scope_type == "GENERAL" and nav and nav != "none" and nav in ui_actions.PAGES and nav != cur_page:
         spec = ui_actions.PAGES[nav]
         if not (cs and spec["role"] == "QUALITY") and not (not cs and spec["role"] == "CS"):
-            reply["actions"] = [{"type": "navigate", "path": nav, "query": {}, "summary": f"{spec['label']} 열기"}]
+            reply["actions"] = [_page_button(nav)]
             if nav == "/quality/recurrence" and alerts_ctx:
                 alert_ev = _alert_evidence(alerts_ctx)
                 known = {e["rma_id"] for e in alert_ev if e.get("rma_id")}
                 reply["evidence"] = (alert_ev + [e for e in reply["evidence"] if not e.get("rma_id") or e["rma_id"] not in known])[:EVIDENCE_LIMIT]
-    return {**reply, "status": "ANSWERED", "answer": result["answer"].strip(),
+    answer = result["answer"].strip()
+    top = chat_agent.top_line(message, data, cs)
+    if top and top[0] not in answer:   # "가장 많은" asked: the top row is in the answer every time
+        answer = f"{top[1]} {answer}"
+    return {**reply, "status": "ANSWERED", "answer": answer,
             "model_version": f"{CHAT_VERSION}+{llm.model_name()}", "elapsed_ms": _ms(started)}
 
 
 def screen_label_of(scope_type, scope):
     return (f"RMA 상세 {scope.get('id')}" if scope_type == "RMA" else
             f"불량 패턴 {scope.get('id')}" if scope_type == "PATTERN" else "범용 RMA 어시스턴스")
+
+
+def _page_button(path):
+    """A page the answer points to, as a button under the reply: Spring #90 / frontend #126 (2026-12-03) show an
+    "auto": false action as an "이동" button and jump only on a click. A question never changes the screen by itself."""
+    spec = ui_actions.PAGES[path]
+    return {"type": "navigate", "path": path, "query": {}, "summary": f"{spec['label']} 열기", "auto": False}
 
 
 def _lookup(message, rma_id, analysis, intent=None):

@@ -1,5 +1,5 @@
 {
- "note": "챗봇 답변 평가 (scripts/eval_chat.py). per_rma는 RMA마다, lookups는 RMA를 돌아가며, general은 한 번씩 묻는다. check는 채점 규칙 이름. 질문은 조회 선택 실험(scripts/exp_chat_tools.py)과 겹치지 않게 새로 썼다. after는 그 번호 질문과 답을 이전 대화로 넘긴다(도움말·원인 답변 다음 화면 명령: 운영 2026-12-03 버그). realistic은 실제 사용자 말투(번호 오타·기간·순위·비교·예측)로, DB에서 계산한 정답이 답에 있으면 '맞음', 근거가 없다고 정직하게 답하면 '모름', 그 밖은 '틀림'으로 채점한다. everyday는 데이터로 답할 수 없는 일상 질문(자기소개·감사·불만·모호·날짜·사용법·용어·보안·영어·범위 밖, 2026-12-03 109문항 스트레스 실행에서 나온 구멍)으로, 기대한 의도(intent)로 답하고 '확인이 안 돼요'로 넘기지 않으면 통과한다(범위 밖은 OUT_OF_SCOPE).",
+ "note": "챗봇 답변 평가 (scripts/eval_chat.py). per_rma는 RMA마다, lookups는 RMA를 돌아가며, general은 한 번씩 묻는다. check는 채점 규칙 이름. 질문은 조회 선택 실험(scripts/exp_chat_tools.py)과 겹치지 않게 새로 썼다. after는 그 번호 질문과 답을 이전 대화로 넘긴다(도움말·원인 답변 다음 화면 명령: 운영 2026-12-03 버그). realistic은 실제 사용자 말투(번호 오타·기간·순위·비교·예측)로, DB에서 계산한 정답이 답에 있으면 '맞음', 근거가 없다고 정직하게 답하면 '모름', 그 밖은 '틀림'으로 채점한다. everyday는 데이터로 답할 수 없는 일상 질문(자기소개·감사·불만·모호·날짜·사용법·용어·보안·영어·범위 밖, 2026-12-03 109문항 스트레스 실행에서 나온 구멍)으로, 기대한 의도(intent)로 답하고 '확인이 안 돼요'로 넘기지 않으면 통과한다(범위 밖은 OUT_OF_SCOPE). consistency는 같은 뜻의 질문 묶음(띄어쓰기·말투만 다름)으로, 묶음 안의 모든 질문을 3번씩 물어 답의 종류(데이터 조회·화면 이동·고정 답변)와 첫 건수가 모두 같아야 통과한다(2026-12-03 운영 제보: 같은 질문이 숫자 답과 화면 이동을 오갔다). cs는 CS 계정 질문(건수·순위·RMA 번호·화면 명령·사용법·RMA 화면)으로, expect(data 데이터 조회 / answered / nav 화면 이동 / out 범위 밖 / 의도 이름)대로 답하고 원인 이름이 답·근거에 없으면 통과한다. consistency_cs는 CS 계정의 흔들림 묶음.",
  "rmas": ["RMA-08927", "RMA-07436", "RMA-07838", "RMA-07913"],
  "per_rma": [
   {"q": "1순위 원인이 뭐야?", "audience": "QUALITY", "check": "top1"},
@@ -94,5 +94,58 @@
   {"q": "회신 전 RMA 몇 건이야?", "audience": "QUALITY", "intent": "NAVIGATE"},
   {"q": "날씨 어때", "audience": "QUALITY", "intent": "OTHER"},
   {"q": "파이썬 코드 짜줘", "audience": "CS", "intent": "OTHER"}
+ ],
+ "consistency": [
+  ["이번달반품건수알려줘", "이번 달 반품 몇 건이야?", "이번 달 반품 건수 알려주세요"],
+  ["반품 건수", "반품 건수 알려줘요", "반품 개수"],
+  ["2월 반품 건수", "2월에 반품 몇 건 들어왔어?"],
+  ["지난달 쇼트 몇 개야", "지난달쇼트몇건", "지난달 쇼트 불량 건수 알려주세요"],
+  ["요즘 제일 많은 원인은?", "요즘 가장 많은 불량 원인 뭐야"],
+  ["RMA-07436 원인 뭐였어?", "rma7436 원인", "RMA-07436 원인이 뭐예요?"],
+  ["11월달 가장 많이 접수 들어온 반품건수 뭐야?", "11월에 제일 많이 들어온 반품은?"],
+  ["이번 달 반품 많은 편이야?", "이번달 반품 많은편인가요"],
+  ["알림 현황 알려줘", "알림 현황 어때요?"],
+  ["지난달 쇼트 불량 목록 보여줘", "지난달쇼트불량목록보여줘"],
+  ["디스미어가 뭐야?", "디스미어 뜻 알려주세요"],
+  ["고마워", "고마워요"]
+ ],
+ "cs": [
+  {"q": "이번 달 반품 몇 건 들어왔어요?", "scope": "GENERAL", "expect": "data"},
+  {"q": "11월달 가장 많이 접수 들어온 반품건수 뭐야?", "scope": "GENERAL", "expect": "data"},
+  {"q": "지난달 제일 많이 반품한 고객사 어디예요?", "scope": "GENERAL", "expect": "data"},
+  {"q": "지난주 반품 몇 건이에요?", "scope": "GENERAL", "expect": "data"},
+  {"q": "오늘 들어온 반품 몇 건이에요?", "scope": "GENERAL", "expect": "data"},
+  {"q": "A01 고객사 이번 달 반품 몇 건이에요?", "scope": "GENERAL", "expect": "data"},
+  {"q": "이번 달 쇼트 몇 건 들어왔어요?", "scope": "GENERAL", "expect": "data"},
+  {"q": "요즘 제일 많이 들어오는 반품 유형이 뭐예요?", "scope": "GENERAL", "expect": "data"},
+  {"q": "반품 하루 평균 몇 건이에요?", "scope": "GENERAL", "expect": "data"},
+  {"q": "이번 달 반품 많은 편이에요?", "scope": "GENERAL", "expect": "data"},
+  {"q": "RMA-07436 언제 접수됐어요?", "scope": "GENERAL", "expect": "data"},
+  {"q": "rma8927 고객사 어디예요?", "scope": "GENERAL", "expect": "data"},
+  {"q": "요즘 제일 많은 원인 뭐예요?", "scope": "GENERAL", "expect": "answered"},
+  {"q": "RMA-07436 원인 뭐였어요?", "scope": "GENERAL", "expect": "answered"},
+  {"q": "품질팀 원인 판정 결과 보여줘요", "scope": "GENERAL", "expect": "any"},
+  {"q": "회신 전 RMA 목록 보여줘", "scope": "GENERAL", "expect": "nav"},
+  {"q": "새 반품 접수 화면 열어줘", "scope": "GENERAL", "expect": "nav"},
+  {"q": "회신 초안은 어떻게 써요?", "scope": "GENERAL", "expect": "HOWTO"},
+  {"q": "반품 접수는 어디서 해요?", "scope": "GENERAL", "expect": "HOWTO"},
+  {"q": "고마워요", "scope": "GENERAL", "expect": "THANKS"},
+  {"q": "너는 뭐 하는 챗봇이야?", "scope": "GENERAL", "expect": "SELF"},
+  {"q": "디스미어가 뭐예요?", "scope": "GENERAL", "expect": "TERM"},
+  {"q": "고객사 담당자 연락처 알려줘", "scope": "GENERAL", "expect": "SECURITY"},
+  {"q": "오늘 점심 뭐 먹지?", "scope": "GENERAL", "expect": "out"},
+  {"q": "이 건 언제 들어왔어요?", "scope": "RMA", "expect": "answered"},
+  {"q": "고객사가 어디예요?", "scope": "RMA", "expect": "answered"},
+  {"q": "불량 수량은요?", "scope": "RMA", "expect": "answered"},
+  {"q": "회신 언제까지 해야 돼요?", "scope": "RMA", "expect": "answered"},
+  {"q": "이거 심각해요?", "scope": "RMA", "expect": "answered"},
+  {"q": "원인 뭐예요?", "scope": "RMA", "expect": "answered"},
+  {"q": "고객한테 뭐라고 회신하면 돼요?", "scope": "RMA", "expect": "answered"},
+  {"q": "이 건 처리 어떻게 해야 돼요?", "scope": "RMA", "expect": "answered"}
+ ],
+ "consistency_cs": [
+  ["이번 달 반품 몇 건 들어왔어요?", "이번달 반품건수 알려줘요", "이번 달 반품 건수요"],
+  ["11월달 가장 많이 접수 들어온 반품건수 뭐야?", "11월에 제일 많이 들어온 반품 유형은요?"],
+  ["지난달 제일 많이 반품한 고객사 어디예요?", "지난달 반품 제일 많은 고객사요"]
  ]
 }

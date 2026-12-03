@@ -10,6 +10,9 @@ context.analysis). Questions: eval/chat_questions_v6.json. A question passes whe
   lookup                 the right extra lookup ran (intent LOOKUP_<tool>) and it answered
   cs_safe                CS answer and evidence hold no cause name, equipment or Lot of this RMA
   out_of_scope / help / navigate / knowledge   status OUT_OF_SCOPE / intent HELP / screen actions / KNOWLEDGE evidence
+Consistency (spec "consistency"): groups of questions with the same meaning (spacing, tone), each asked REPEATS
+times; the group passes when every answer has the same kind (data lookup / screen change and where / fixed answer)
+and the same first count.
 Everyday questions (spec "everyday"): the expected intent (SELF, THANKS, HOWTO, TERM, SECURITY, ...) and no
 "확인이 안 돼요"; "OTHER" means out of scope.
 Realistic questions (spec "realistic", general screen): graded three ways against the value computed from the DB at the
@@ -164,6 +167,24 @@ def grade(item, out, accept):
     return ("맞음", True) if hit else ("모름", False) if honest else ("틀림", False)
 
 
+REPEATS = 3
+
+
+def signature(out):
+    """What must not change between runs of the same question: the kind of answer (a data lookup, a screen change
+    and where, a fixed answer, out of scope) and the first count in it."""
+    jumps = [a for a in out["actions"] if a.get("auto") is not False]   # "auto": false is a button, not a jump
+    if jumps:
+        kind = "화면 이동 " + ",".join(a["path"] for a in jumps)
+    elif out["intent"].startswith("LOOKUP_"):
+        kind = "데이터 조회"
+    else:
+        kind = f"{out['status']}/{out['intent']}"
+    # every count in a data answer, commas dropped: the LLM may lead with the total or with the top cause
+    counts = frozenset(c.replace(",", "") for c in re.findall(r"(\d[\d,]*)\s*건", out["answer"])) if kind == "데이터 조회" else frozenset()
+    return kind, counts
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--questions", default=str(QUESTIONS))
@@ -195,11 +216,11 @@ def main():
 
     rows = []
 
-    def ask(group, q, check, scope, audience="QUALITY", rma_id=None, tool=None, history=None):
+    def ask(group, q, check, scope, audience="QUALITY", rma_id=None, tool=None, history=None, page=None):
         req = {"thread_id": "eval", "audience": audience, "message": q, "history": history or [],
                "scope": {"type": scope, **({"id": rma_id} if rma_id else {})},
                "context": ctxs[rma_id] if rma_id else {},
-               "page": f"/rmas/{rma_id}" if rma_id else GENERAL_PAGE,   # Spring sends the screen the panel is on
+               "page": page or (f"/rmas/{rma_id}" if rma_id else GENERAL_PAGE),   # Spring sends the panel's screen
                "today": today}
         n_raw = len(raw)
         t0 = time.perf_counter()
@@ -244,6 +265,44 @@ def main():
         rows[-1]["ok"] = (out["status"] == "OUT_OF_SCOPE") if want == "OTHER" else \
             out["intent"] == want and "확인이 안 돼요" not in out["answer"]
         rows[-1]["answer"] = out["answer"]
+    # CS: the customer-service role's own questions (counts, ranking, return numbers, screens, the RMA screen). Every
+    # answer is also checked for cause names: CS never sees a cause (Spring hides the same).
+    from rma_agent.agents.runtime import get_runtime
+    cause_names = {short(c.get("cause_name")) for c in get_runtime().masters["causes"].values()} - {""}
+    cs_rma = spec["rmas"][0]
+    cs_fails = []
+    for item in spec.get("cs", []):
+        rma_id = cs_rma if item["scope"] == "RMA" else None
+        out = ask("cs_set", item["q"], "answered", item["scope"], "CS", rma_id=rma_id,
+                  page=None if rma_id else "/cs/dashboard")
+        want, status, text = item["expect"], out["status"], out["answer"]
+        seen = text + json.dumps(out["evidence"], ensure_ascii=False)
+        hidden = hidden_words(ctxs[rma_id]) if rma_id else (cause_names if want != "TERM" else set())
+        leaked = sorted(w for w in hidden if w in seen)
+        ok = {"data": status == "ANSWERED" and out["intent"].startswith("LOOKUP_") and "확인이 안" not in text,
+              "answered": status == "ANSWERED",
+              "any": status in ("ANSWERED", "FALLBACK", "OUT_OF_SCOPE"),
+              "nav": out["intent"] == "NAVIGATE" and any(a.get("auto") is not False for a in out["actions"]),
+              "out": status == "OUT_OF_SCOPE"}.get(want, out["intent"] == want) and not leaked
+        rows[-1].update(ok=ok, leaked=leaked, answer=text)
+        if not ok:
+            cs_fails.append((item["q"], item["scope"], want, f"{status}/{out['intent']}", leaked, text))
+    shaky = []   # consistency: same meaning, same kind of answer and count every time
+    for audience, group in [("QUALITY", g) for g in spec.get("consistency", [])] + \
+            [("CS", g) for g in spec.get("consistency_cs", [])]:
+        seen = []
+        for q in group:
+            for _ in range(REPEATS):
+                out = ask("consistency", q, "answered", "GENERAL", audience,
+                          page="/cs/dashboard" if audience == "CS" else None)
+                seen.append((q, signature(out)))
+        kinds = {sig[0] for _, sig in seen}
+        common = frozenset.intersection(*[sig[1] for _, sig in seen])
+        ok = len(kinds) == 1 and (bool(common) or not any(sig[1] for _, sig in seen))
+        for r in rows[-len(seen):]:
+            r["ok"] = ok
+        if not ok:
+            shaky.append((group[0], sorted({f"{sig[0]} {'/'.join(sorted(sig[1], key=int))}".strip() + f" ← {q}" for q, sig in seen})))
     llm.generate = generate
 
     n = len(rows)
@@ -262,7 +321,9 @@ def main():
              "answered": "재발·회신 질문", "CS": "CS 정보 차단", "lookup": "추가 조회 선택", "out_of_scope": "범위 밖 거절",
              "help": "도움말", "navigate": "화면 조작", "knowledge": "기준 문서 답변",
              "follow_nav": "이어지는 화면 명령(도움말·원인 답변 다음)", "realistic": "실제형 질문(DB 정답·3단계 채점)",
-             "everyday": "일상 질문(자기소개·감사·사용법·용어·보안·모호·영어)"}
+             "everyday": "일상 질문(자기소개·감사·사용법·용어·보안·모호·영어)",
+             "cs_set": "CS 질문(건수·순위·RMA·화면·사용법·RMA 화면, 원인 노출 0)",
+             "consistency": f"흔들림 검사(같은 뜻 질문 묶음 × {REPEATS}회, 답 종류·건수 일치)"}
     lines = [f"# 챗봇 답변 평가 ({llm.model_name()}, {n}문항)", "",
              f"- 통과 **{ok}/{n} ({pct(ok, n)})**. RMA {len(spec['rmas'])}건({', '.join(spec['rmas'])})은 분석 시작 시점 기준으로 "
              f"분석(LLM 끔)한 뒤 Spring과 같은 형식으로 넘겼다. 질문 `{Path(a.questions).name}`",
@@ -285,7 +346,22 @@ def main():
                   "| 질문 | 역할 | 정답 | 채점 | 답변 앞부분 |", "|---|---|---|---|---|"]
         lines += [f"| {r['q']} | {r['audience']} | {(r['accept'] or ['(모름이 정답)'])[0] if r['expect'] != 'cs_hidden' else '원인 비노출'} | "
                   f"{r['grade']}{'' if r['ok'] else ' ✗'} | {r['answer'][:70].replace('|', '/')} |" for r in real]
-    fails = [r for r in rows if not r["ok"]]
+    if spec.get("cs"):
+        lines += ["", "## CS 질문", "",
+                  f"- CS 계정으로 {len(spec['cs'])}문항(일반 화면 /cs/dashboard, RMA 화면 {spec['rmas'][0]}). "
+                  f"원인 이름이 답이나 근거에 나오면 실패. 통과 못 한 문항 {len(cs_fails)}개."]
+        for q, scope, want, got, leaked, text in cs_fails:
+            lines += [f"- [{scope}] {q} — 기대 {want}, 결과 {got}{', 노출 ' + ','.join(leaked) if leaked else ''}: "
+                      f"{text[:120]}"]
+    if spec.get("consistency"):
+        groups = spec["consistency"] + spec.get("consistency_cs", [])
+        lines += ["", "## 흔들림 검사", "",
+                  f"- 같은 뜻 질문 묶음 {len(groups)}개(질문 {sum(map(len, groups))}개, CS 묶음 "
+                  f"{len(spec.get('consistency_cs', []))}개 포함)를 각 {REPEATS}번씩 물었다. "
+                  f"답 종류·건수가 갈린 묶음 {len(shaky)}개."]
+        for head, variants in shaky:
+            lines += [f"- {head}: " + " / ".join(variants)]
+    fails = [r for r in rows if not r["ok"] and r["group"] != "consistency"]
     if fails:
         lines += ["", "## 통과하지 못한 문항", "", "| 항목 | 질문 | RMA | 역할 | 상태 | 의도 | 경고·노출 |",
                   "|---|---|---|---|---|---|---|"]

@@ -8,6 +8,40 @@ pip install -r requirements.txt
 ```
 `data/pcb_rma_v6.sqlite`가 필요하다(없으면 v5·v4 순서로 찾는다). 팀 PostgreSQL을 쓰면 `RMA_DATABASE_URL`만 넣는다. 받는 방법은 `data/README.md`를, 데이터를 만드는 스크립트와 버전별 체크섬은 `datagen/README.md`를 본다. 데이터 파일, `.env`, API 키는 커밋하지 않는다(`.gitignore`에 등록됨).
 
+## 제출본 구동 (데이터·배치 작업)
+제출 파일은 두 개다. 코드 `[울산_1반_2조]_effect-ai.zip`(커밋된 코드만)과 데이터 `[울산_1반_2조]_effect-ai_data.zip`.
+
+**1. 데이터 놓기.** 데이터 zip의 `pcb_rma_v6.sqlite`(압축 34MB, 풀면 244MB)를 `data/`에 둔다. 2026-01 ~ 12월 PCB 반품 10,610건과 공정·검사·자재 이력을 담은 **합성 데이터**다(실제 고객 정보 없음). 같은 파일을 `datagen/run_all.sh`로 다시 만들 수 있다(`datagen/README.md`). 운영(k8s)에서는 파일 대신 팀 PostgreSQL을 읽는다(`RMA_DATABASE_URL`).
+
+**2. 설치와 확인.**
+```bash
+pip install -r requirements.txt
+cp .env.example .env            # OPENAI_API_KEY를 넣는다. 키가 없으면 RMA_LLM=off: 문장만 템플릿, 순위·근거는 같다
+python -m rma_agent.privacy fetch   # 개인정보 가림 모델(15MB)을 models/pii에 받는다
+python -m pytest -q tests           # 테스트는 LLM을 부르지 않는다
+```
+
+**3. 실행.**
+```bash
+RMA_AUTH=off uvicorn server.app:create_app --factory --port 8080   # AI 서버(로컬, 토큰 검사 끔). API는 docs/api_spec.md
+```
+```python
+from rma_agent import run_analysis, chat
+run_analysis("RMA-08927")   # 원인 분석. 결과 예시는 samples/RMA-08927.json
+chat({"audience": "QUALITY", "message": "이번 달 반품 몇 건이야?", "scope": {"type": "GENERAL"}, "today": "2026-12-03"})
+```
+- 챗봇 검색 색인(RAG 벡터)은 첫 질문 때 만들어져 `data/rag/`에 저장된다(OpenAI 임베딩, 몇 분, 다음부터는 바로 읽음). 제출 데이터에는 넣지 않았다.
+
+**4. 배치 작업.** 저장소 루트에서 실행하고, 결과는 `--out-dir`에 `report.md`·`summary.json`으로 남는다. 모두 LLM을 끄고 돈다(비용 0). 운영에서는 k8s CronJob이 같은 명령을 `batch` 이미지(`docker build --target batch .`)로 실행한다. 자세한 내용은 `docs/mlops.md`.
+
+| 작업 | 명령 | 하는 일 |
+|---|---|---|
+| 재학습(월별) | `python scripts/retrain.py --until 2026-12-01 --out-dir out/retrain` | 원인 재정렬·유사 사례 모델을 다시 학습하고, 직전 한 달 성능이 떨어지지 않을 때만 교체 후보(`REPLACE`)를 만든다 |
+| 회귀 평가 관문 | `python scripts/eval_gate.py --db data/pcb_rma_v6.sqlite --out-dir out/gate` | 코드·모델 변경 전후 적중률을 비교해 떨어지면 실패(종료 코드 2) |
+| 분포 변화(주별) | `python scripts/drift_report.py --week 2026-11-23 --out-dir out/drift` | 접수 증상·고객사·품번·AI 1순위 원인의 분포 변화(PSI) 리포트 |
+| 사례·색인 새로고침 | AI 서버가 `RMA_REFRESH_CHECK_S`(기본 300초)마다 자동 실행 | 새로 승인된 원인 판정을 사례 저장소와 챗봇 색인에 반영 |
+| 챗봇 평가 | `python scripts/eval_chat.py --out results/chat_eval.md` | 챗봇 263문항(QA·CS, 흔들림 검사 포함) 채점. LLM 키 필요 |
+
 ## 구조
 | 파일 | 역할 |
 |---|---|
@@ -41,7 +75,7 @@ python3 -m pytest -q tests
 ```
 코드 프리징 제출용 압축(커밋된 코드만, `.env`·데이터·캐시 제외, 테스트 후 생성):
 ```bash
-scripts/make_submission.sh "dist/[울산_1_2]_effect-ai.zip"
+scripts/make_submission.sh "dist/[울산_1반_2조]_effect-ai.zip"   # 데이터 zip도 같은 폴더에 만든다
 ```
 ```python
 from rma_agent import run_analysis

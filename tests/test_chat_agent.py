@@ -291,3 +291,115 @@ def test_a_named_month_is_its_calendar_month_whatever_the_planner_sends(fake_llm
     calls = fake_llm(plan)
     ask(message)
     assert next(f for t, _, f in calls if t == "chat")["데이터"]["데이터 조회"][0]["기간"] == period
+
+
+@pytest.mark.parametrize("message", ["이번 달 반품 많은 편이야?", "지난달 쇼트 불량", "요즘 패드 들뜸 어때?", "알림 현황 알려줘"])
+def test_a_question_without_a_command_word_never_changes_the_screen(monkeypatch, message):
+    """Agreed with the frontend (2026-12-03): the screen changes only on a command word ("보여줘", "열어", "이동", ...).
+    The LLM's page for the answer becomes a button that asks for it."""
+    def fake(task, instruction, facts, schema):
+        if task == "ui_route":
+            return pytest.fail("no screen routing without a command word")
+        if task == "chat_plan":
+            return {"calls": [], "more": False}
+        return {"answer": "확인했어요.", "in_scope": True, "navigate_path": "/quality/recurrence"}
+    monkeypatch.setattr(llm, "model_name", lambda: "fake:model")
+    monkeypatch.setattr(llm, "generate", fake)
+    out = ask(message)
+    assert out["intent"] != "NAVIGATE" and all(a["auto"] is False for a in out["actions"])
+    if not out["intent"].startswith("LOOKUP_"):     # the answer's page: a button under the reply (Spring #90, front #126)
+        assert out["actions"] == [{"type": "navigate", "path": "/quality/recurrence", "query": {},
+                                   "summary": "알림 및 재발 관리 열기", "auto": False}]
+
+
+@pytest.mark.parametrize("message,path", [("지난달 쇼트 불량 목록 보여줘", "/rmas"), ("불량 패턴 화면 열어줘", "/quality/patterns"),
+                                          ("원인 판정 화면으로 이동", "/quality/approvals")])
+def test_a_command_word_still_changes_the_screen(message, path):
+    out = ask(message)
+    assert out["intent"] == "NAVIGATE" and out["actions"][0]["path"] == path
+
+
+@pytest.mark.parametrize("message", ["알림 현황 알려줘", "알림 현황 어때요?", "미확인 알림 몇 건이야?"])
+def test_an_alert_question_without_alert_data_never_passes_return_totals_off_as_alerts(monkeypatch, message):
+    """Eval 12-03: "알림 현황 알려줘" answered with the 30-day return total called "반품 알림", "어때요?" said it can't
+    see it. With no alert list in the request the answer is one fixed sentence and a button, every time."""
+    monkeypatch.setattr(llm, "generate", lambda *a, **k: pytest.fail("no LLM call for an alert question without alert data"))
+    out = ask(message)
+    assert "알림 목록이 없어서" in out["answer"]
+    assert [(a["path"], a["auto"]) for a in out["actions"]] == [("/quality/recurrence", False)]
+    cs = ask(message, audience="CS")
+    assert "품질관리자 화면" in cs["answer"] and cs["actions"] == []
+
+
+@pytest.mark.parametrize("message,tool", [("같은 Lot 번호로 들어온 건 몇 건이야?", "same_lot"),
+                                          ("같은 설비에서 비슷한 시기에 만든 것도 반품됐어?", "linked_lots")])
+def test_a_question_naming_the_lot_or_equipment_takes_that_lookup_without_asking_the_llm(monkeypatch, message, tool):
+    """The LLM picked "none" for "같은 Lot 번호로 들어온 건 몇 건이야?" 1 time in 4 and the answer was "이 접수 1건"."""
+    from rma_agent.agents import chat_tools
+    monkeypatch.setattr(llm, "model_name", lambda: "fake:model")
+    monkeypatch.setattr(chat_tools, "pick_llm", lambda *a, **k: pytest.fail("the words name the lookup"))
+    assert chat_tools.pick(message) == tool
+
+
+def test_a_how_to_answer_offers_its_screen_as_a_button_not_a_jump():
+    out = ask("원인 판정 승인은 어디서 해?")
+    assert [(a["path"], a["auto"]) for a in out["actions"]] == [("/quality/approvals", False)]
+    assert ask("원인 판정 화면 열어줘")["actions"][0].get("auto", True) is True   # a command still jumps
+
+
+@pytest.mark.parametrize("message", ["요즘 제일 많은 원인은?", "최근 가장 많은 불량 원인 뭐야"])
+def test_a_vague_recent_period_is_the_default_30_days_whatever_the_planner_sends(fake_llm, message):
+    plan = {"calls": [{"tool": "returns_stats", "date_from": "2026-06-01", "date_to": "2026-12-03", "group_by": "cause"}]}
+    calls = fake_llm(plan)
+    ask(message)
+    assert next(f for t, _, f in calls if t == "chat")["데이터"]["데이터 조회"][0]["기간"].endswith("(30일)")
+
+
+@pytest.mark.parametrize("message,audience,group", [("11월달 가장 많이 접수 들어온 반품건수 뭐야?", "CS", "symptom"),
+                                                    ("지난달 제일 많이 반품한 고객사는?", "QUALITY", "customer"),
+                                                    ("11월 가장 많은 원인은?", "QUALITY", "cause")])
+def test_a_most_question_ranks_even_when_the_planner_counts_only_the_total(fake_llm, message, audience, group):
+    """CS 12-03: "11월달 가장 많이 접수 들어온 반품건수 뭐야?" got the total and "가장 많이 접수된 건 자료에 없어요"."""
+    plan = {"calls": [{"tool": "returns_stats", "date_from": "2026-11-01", "date_to": "2026-11-30", "group_by": "none"}]}
+    calls = fake_llm(plan)
+    ask(message, audience=audience)
+    found = next(f for t, _, f in calls if t == "chat")["데이터"]["데이터 조회"][0]
+    assert any(k.endswith("별") or "상위" in k for k in found), found
+
+
+def test_a_most_question_always_names_the_top_row(fake_llm):
+    """The LLM answered "11월에는 반품이 953건 접수됐어요" without the top symptom 1 time in 3 (CS, 2026-12-03)."""
+    plan = {"calls": [{"tool": "returns_stats", "date_from": "2026-11-01", "date_to": "2026-11-30", "group_by": "none"}]}
+    fake_llm(plan, answers=("11월에는 반품이 953건 접수됐어요.",))
+    out = ask("11월달 가장 많이 접수 들어온 반품건수 뭐야?", audience="CS")
+    assert out["answer"].startswith("가장 많이 접수된 증상은 ") and "건)예요." in out["answer"]
+    assert "953건" in out["answer"]
+
+
+def test_what_the_chatbot_is_a_self_answer_and_what_it_can_do_is_help():
+    assert ask("너는 뭐 하는 챗봇이야?", audience="CS")["intent"] == "SELF"
+    assert ask("너 뭐 할 수 있어?")["intent"] == "HELP"
+
+
+def test_a_list_command_with_a_topic_word_still_opens_the_list():
+    """CS 12-03: "회신 전 RMA 목록 보여줘" was a REPLY question ("회신") and answered "확인이 안 돼요"."""
+    out = ask("회신 전 RMA 목록 보여줘", audience="CS")
+    assert out["intent"] == "NAVIGATE" and out["actions"][0]["path"] == "/rmas" and out["actions"][0].get("auto", True)
+
+
+def test_a_comparison_keeps_the_asked_period_for_its_latest_lookup(fake_llm):
+    plan = {"calls": [{"tool": "returns_stats", "date_from": "2026-11-03", "date_to": "2026-12-03", "group_by": "none"},
+                      {"tool": "returns_stats", "date_from": "2026-11-01", "date_to": "2026-11-30", "group_by": "none"}]}
+    calls = fake_llm(plan)
+    ask("이번 달 반품 많은 편이에요?", audience="CS")
+    periods = [f["기간"] for f in next(f for t, _, f in calls if t == "chat")["데이터"]["데이터 조회"]]
+    assert "2026-12-01 ~ 2026-12-03 (3일)" in periods and "2026-11-01 ~ 2026-11-30 (30일)" in periods
+
+
+def test_a_comparison_naming_both_periods_keeps_the_planner_periods(fake_llm):
+    plan = {"calls": [{"tool": "returns_stats", "date_from": "2026-12-01", "date_to": "2026-12-03", "group_by": "none"},
+                      {"tool": "returns_stats", "date_from": "2026-11-01", "date_to": "2026-11-30", "group_by": "none"}]}
+    calls = fake_llm(plan)
+    ask("지난달보다 이번 달 반품 늘었어?")
+    periods = [f["기간"] for f in next(f for t, _, f in calls if t == "chat")["데이터"]["데이터 조회"]]
+    assert periods == ["2026-12-01 ~ 2026-12-03 (3일)", "2026-11-01 ~ 2026-11-30 (30일)"]

@@ -62,8 +62,11 @@ PICK = """품질 담당자가 RMA 상세 화면에서 한 질문이다. 답하�
 def pick(message, outcome=None):
     """The lookup this question needs, or None. The LLM picks (92.5% vs 72.5% for keywords on 40 questions,
     results/20261201_chat_tools_v6.md); keywords only when the LLM is off or fails."""
-    if llm.model_name() is None:
-        return pick_rule(message)
+    rule = pick_rule(message)
+    if llm.model_name() is None or rule in ("same_lot", "linked_lots"):
+        # "같은 Lot", "같은 설비" name the lookup outright: the LLM picked "none" for "같은 Lot 번호로 들어온 건 몇 건이야?"
+        # 1 time in 4 and the answer became "이 접수 1건" (50 on the lot; scripts/eval_chat.py, 2026-12-03)
+        return rule
     outcome = outcome or llm.Outcome()
     tool = pick_llm(message, outcome)
     return pick_rule(message) if tool is None and outcome.failed else tool
