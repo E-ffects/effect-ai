@@ -60,7 +60,7 @@ PLAN = """품질 시스템 에이전트 패널의 질문에 답하려고 DB 조�
 - returns_stats(date_from, date_to, group_by, symptom?, cause?, customer_id?): 기간에 접수된 반품 건수와, group_by(symptom 증상 / {cause_group}customer 고객사 / none)별 상위 건수. "몇 건", "가장 많은", "늘었어", "이번 달·지난주·최근 N일" 질문.
 규칙:
 - 날짜는 YYYY-MM-DD. 오늘은 {today}. '이번 달'은 이달 1일~오늘, '지난달'은 지난달 1일~말일, '최근 N일'은 오늘-N일~오늘, 기간이 없으면 최근 30일.
-- '늘었어/줄었어'처럼 비교가 필요하면 두 기간을 각각 returns_stats로 부른다(최대 {max_calls}개).
+- '늘었어/줄었어'처럼 비교가 필요하면 두 기간을 각각 returns_stats로 부른다(최대 {max_calls}개). '많은 편·적은 편·평소보다'처럼 기준이 필요한 질문도 비교 기준으로 지난달(이번 달 질문이면) 또는 직전 같은 길이 기간을 함께 부른다.
 - symptom·cause는 아래 이름 그대로 쓴다. 고객사는 ID(예: S02)일 때만 customer_id에 넣는다.
 - 첫 조회 결과를 보고 다시 조회해야 하면 more를 true로 한다(예: 건수 상위 RMA의 상세).
 - '가장 큰 문제·요즘 이슈·뭐가 많아'처럼 현황을 묻는데 이미 아는 자료에 알림·패턴·대시보드 현황이 없으면 최근 30일 returns_stats를 group_by cause{cs_note}로 부른다.
@@ -74,22 +74,30 @@ def should_plan(message, scope_type, scope_id):
     if scope_type == "GENERAL":
         return True
     others = {f"RMA-{int(n):05d}" for n in RMA_ID.findall(message)} - {scope_id}
-    return bool(others) or any(w in message for w in COUNT_WORDS)
+    return bool(others) or any(w in message.lower() for w in COUNT_WORDS)
 
 
 # A question about counts, not a screen command: "이번 달 쇼트 불량 몇 건이야?" was taken by the screen-command rules
 # and answered "대시보드에 적용했습니다" without a number (2026-12-03)
 DATA_QUESTION_WORDS = ("몇 건", "몇건", "몇 개", "몇개", "가장 많", "제일 많", "늘었", "줄었", "많은 곳", "많은 건", "얼마나 들어",
-                       "얼마나 늘", "얼마나 많", "가장 큰 문제", "제일 큰 문제")
+                       "얼마나 늘", "얼마나 많", "가장 큰 문제", "제일 큰 문제", "많은 편", "적은 편", "많아?", "많나", "몇 곳", "몇곳",
+                       "몇 군데", "how many", "how much", "top cause", "most common")
+# Filters the AI's DB has no column for (CS status, severity, days open, approval): the RMA list screen counts those.
+# "회신 전 RMA 몇 건이야?" was answered with the period's total as "회신 전" (stress run, 2026-12-03)
+SCREEN_ONLY_FILTERS = ("회신 전", "회신전", "미회신", "회신 완료", "회신 안", "심각도", "경과일", "일 초과", "일 넘", "승인 대기",
+                       "판정 대기", "처리 완료", "종결", "정보 부족", "미분류")
 COMMAND_WORDS = ("보여줘", "보여 줘", "열어", "띄워", "이동", "가줘", "가 줘", "필터", "적용", "화면으로", "목록")
 
 
 def is_data_question(message):
-    return any(w in message for w in DATA_QUESTION_WORDS) and not any(w in message for w in COMMAND_WORDS)
+    text = message.lower()
+    return any(w in text for w in DATA_QUESTION_WORDS) and not any(w in text for w in COMMAND_WORDS) \
+        and not any(w in text for w in SCREEN_ONLY_FILTERS)
 
 
 COUNT_WORDS = ("몇 건", "몇건", "건수", "가장 많", "제일 많", "많이 들어", "늘었", "줄었", "추이", "이번 달", "이번달", "지난달",
-               "지난 달", "지난주", "이번 주", "최근 ", "통계", "비율", "top", "순위", "가장 큰 문제", "제일 큰 문제")
+               "지난 달", "지난주", "이번 주", "최근 ", "통계", "비율", "top", "순위", "가장 큰 문제", "제일 큰 문제",
+               "많은 편", "몇 곳", "how many", "returns", "most")
 
 
 def plan_and_run(message, history, screen, facts, audience, today, rt, deadline):
@@ -247,6 +255,7 @@ def returns_stats(call, rt, today, cs):
     facts = {"조회": "기간별 반품 건수", "기간": f"{since.isoformat()} ~ {until.isoformat()} ({days}일)",
              "조건": ", ".join(cond) or "전체", "반품 건수": f"{n}건", "하루 평균": f"{n / days:.1f}건"}
     by_rma = {r["rma_id"]: r for r in rows}
+    facts["반품 고객사 수"] = f"{len({r['customer_id'] for r in rows})}곳"
     if group == "symptom" or (group == "none" and codes is None):
         counts = Counter(symptoms.get(by_rma[i]["symptom"], {}).get("minor_name", "분류 전") for i in ids)
         facts["증상별 상위"] = _top(counts, n)
