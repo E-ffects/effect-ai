@@ -40,6 +40,8 @@ PYTHONHASHSEED=0 ./run_all.sh /tmp/pcb_v5      # 몇 분. /tmp/pcb_v5/pcb_rma.sq
 | `데이터사전_v4.md` | 테이블·컬럼 설명 (v5도 같고 `claim_text_variant`만 추가) |
 | `dataset_README_v5.md` | 배포 zip의 README |
 
+제출 zip에는 `PCB_RMA_v5_설계.md`와 `데이터사전_v4.md`만 넣었다. 버전별 수정 내역과 `dataset_README_v5.md`는 저장소에만 있다(`.gitattributes`).
+
 ## 고칠 때
 1. 이 폴더의 스크립트를 고친다.
 2. `PYTHONHASHSEED=0 ./run_all.sh <새 폴더>`로 다시 만들고 자체 검사(`manifest.json`의 `checks`)가 모두 통과하는지 본다.

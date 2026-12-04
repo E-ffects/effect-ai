@@ -1,0 +1,31 @@
+# Left out of the submission zip (git archive, scripts/make_submission.sh): superseded evaluation notes and old dataset change logs.
+# They stay in the repository.
+results/20261117-1645_A-B.md export-ignore
+results/20261118-1119_A-B-C.md export-ignore
+results/20261118-1317_classify.md export-ignore
+results/20261119-1455_A-B-C.md export-ignore
+results/20261119_ablation_v5.md export-ignore
+results/20261119_intake_split_v4.md export-ignore
+results/20261119_intake_split_v5.md export-ignore
+results/20261119_similar_cases_method.md export-ignore
+results/20261119_similar_hit5_v4.md export-ignore
+results/20261119_similar_hit5_v4_after.md export-ignore
+results/20261119_similar_hit5_v5.md export-ignore
+results/20261119_triage_v5.md export-ignore
+results/20261120_cause_llm_baseline_v5.md export-ignore
+results/20261120_cause_ranker_v5.md export-ignore
+results/20261120_service_action_v5.md export-ignore
+results/20261127_recheck_learning_v6.md export-ignore
+results/20261201_ranker_models_v6.md export-ignore
+results/20261201_recheck_v2_v6.md export-ignore
+results/20261203_chat_agent_eval_v6.md export-ignore
+results/20261203_chat_count_eval_v6.md export-ignore
+results/20261203_chat_everyday_eval_v6.md export-ignore
+results/v5_material_supplier.md export-ignore
+datagen/docs/PCB_RMA_v3_수정내역.md export-ignore
+datagen/docs/PCB_RMA_v30_메일반영_변경내역.md export-ignore
+datagen/docs/PCB_RMA_v31_감사및수정내역.md export-ignore
+datagen/docs/PCB_RMA_v4_수정내역.md export-ignore
+datagen/docs/PCB_RMA_v5_수정내역.md export-ignore
+datagen/docs/dataset_README_v5.md export-ignore
+results/*.json export-ignore

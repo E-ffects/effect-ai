@@ -27,7 +27,7 @@ cd effect-ai
 ls data/        # README.md  pcb_rma_v6.sqlite
 ```
 - Windows는 탐색기에서 "압축 풀기"로 풀고, `pcb_rma_v6.sqlite`를 `effect-ai\data\`로 옮겨도 된다.
-- **macOS 기본 `unzip` 명령은 쓰지 않는다.** 한글 파일명(`datagen/docs/`의 7개)에서 오류가 난다. Finder 더블클릭이나 위 `python3 -m zipfile`은 문제없다.
+- **macOS 기본 `unzip` 명령은 쓰지 않는다.** 한글 파일명(`datagen/docs/`의 2개)에서 오류가 난다. Finder 더블클릭이나 위 `python3 -m zipfile`은 문제없다.
 - 데이터 파일을 다른 곳에 두려면 `.env`에 `RMA_DB=경로`를 넣는다.
 
 ### 2. 가상환경과 설치 (약 1분)
@@ -165,10 +165,10 @@ python -m pip install -r requirements-batch.txt   # scikit-learn. 학습할 때�
 | `docs/integration_guide.md` | Spring·FastAPI·LangSmith 연결 방법, 환경 변수 표 |
 | `docs/mlops.md` | 재학습·분포 변화·평가 관문, CronJob·S3·MLflow 운영 |
 | `data/README.md` | 데이터 파일 버전과 위치 |
-| `datagen/README.md`, `datagen/docs/` | 데이터 생성 스크립트, 데이터 사전, 버전별 변경 내역 |
+| `datagen/README.md`, `datagen/docs/` | 데이터 생성 스크립트, 데이터 사전(`데이터사전_v4.md`), 설계(`PCB_RMA_v5_설계.md`) |
 | `db/postgres/README.md` | SQLite → PostgreSQL 적재 |
 | `samples/README.md` | 실제 응답 예시 6건 |
-| `results/*.md` | 평가 결과 기록(날짜별). 대표 수치는 아래 「현재 결과」 |
+| `results/*.md` | 평가 결과 기록(날짜별). 대표 수치는 아래 「현재 결과」. 제출 zip에는 이 문서들이 가리키는 기록 24개만 넣었다(이전 실험 메모·데이터 버전별 변경 내역은 저장소에만 있다, `.gitattributes`) |
 
 **대표 수치 근거:** 원인@1 90.9%·원인@3 98.7%(학습에 안 쓴 2026-10~12월 2,537건, 원인 재정렬 모델 켬. 끄면 원인@1 86.9%) `results/20261203_oos_accuracy.md` · 유사 사례 Hit@5 90%(정답 20건)·93.6%(11월 642건) `results/20261201_similar_weights_v6.md`, `results/20261201_retrain_v6.md` · 챗봇 263문항 중 261 통과 `results/20261203_chat_cs_eval_v6.md`(BUG-14 조치 #58 뒤 다시 돌려 262) · 재발 사건 5/5 탐지 `results/20261130_recurrence_lot_v6_confirmed.md`.
 
