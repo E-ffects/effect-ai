@@ -16,7 +16,7 @@ E!ffect 팀 RMA 분석 AI Agent의 AI/DATA 저장소다. 에이전트 5개(CS, �
 
 ### 1. 압축 풀기
 제출 파일은 두 개다.
-- `[울산_1반_2조]_effect-ai.zip`: 코드 (커밋된 파일만, 228개)
+- `[울산_1반_2조]_effect-ai.zip`: 코드 (커밋된 파일만, 207개)
 - `[울산_1반_2조]_effect-ai_data.zip`: 데이터 `pcb_rma_v6.sqlite`와 `README.md`
 
 코드 zip을 풀면 `effect-ai/` 폴더가 생긴다. 데이터 zip은 그 안의 `effect-ai/data/`에 푼다.
