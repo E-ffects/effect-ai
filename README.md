@@ -56,7 +56,7 @@ LLM을 쓸 때만 필요하다. 받으면 고객 원문의 이름·전화·이�
 ```bash
 python -m pytest -q tests
 ```
-- 결과: `357 passed, 11 skipped`. 건너뛴 11개는 이 환경에 없는 것이 필요한 테스트다: 4번 개인정보 모델(8개), 8번 배치 패키지 scikit-learn(1개), 이전 데이터 v5(1개), pgvector가 있는 PostgreSQL(1개). 4번과 8번 설치까지 하면 `366 passed, 2 skipped`(약 50초).
+- 결과: `357 passed, 18 skipped`. 건너뛴 18개는 이 환경에 없는 것이 필요한 테스트다: 4번 개인정보 모델(15개), 8번 배치 패키지 scikit-learn(1개), 이전 데이터 v5(1개), pgvector가 있는 PostgreSQL(1개). 4번과 8번 설치까지 하면 `373 passed, 2 skipped`(약 50초).
 - 테스트는 LLM을 부르지 않는다(`tests/conftest.py`가 `RMA_LLM=off`로 고정). 키가 없어도 통과한다.
 
 ### 6. 파이썬에서 바로 써 보기
