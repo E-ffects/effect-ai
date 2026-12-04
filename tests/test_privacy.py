@@ -174,3 +174,9 @@ def test_system_wording_is_not_masked(ner_on):
 def test_defect_line_without_a_sentence_ending_survives_the_signature():
     out = privacy.mask_text("ICT에서 숏트 발생\n패드 박리 3EA\n010-1234-5678\na.b@example.com")
     assert "숏트 발생" in out and "패드 박리" in out and "5678" not in out and "example.com" not in out
+
+
+@pytest.mark.parametrize("question", ["ECM이 뭐야", "IQC가 뭐야?", "SEM 뜻", "블리스터란?", "드릴링 때문이야?", "Au 두께 기준 알려줘",
+                                      "솔더 레지스트가 뭐야?"])
+def test_term_questions_are_not_masked(ner_on, question):
+    assert privacy.mask_text(question) == question
