@@ -212,8 +212,13 @@ def orchestrator(state, rt, store, outcome):
                              f"{last['rma_id']})을 먼저 대조", {"lot_decisions": route["lot_decisions"]}))
     if route["skip"]:
         messages.append(_msg("MANUFACTURING", "DECISION", "재질의 경로: 개선안 단계 생략", {"skip": route["skip"]}))
+    # QA가 as_of까지 소분류를 바꿨으면 바뀐 분류로 분석하고, 추적에 이전 → 새 코드를 남긴다 (FR-06)
+    intake = store.intake(claim["rma_item_id"]) or {}
+    before = intake.get("intake_label_at_intake")
+    reclass = (f"QA 재분류({before} → {classification['minor_code']}), "
+               if intake.get("reclassified") and before != classification["minor_code"] else "")
     return ({"claim": claim, "classification": classification, "plan": route, "_messages": messages},
-            f"as_of 고정, CS 분류 결과({classification.get('minor_name') or classification['minor_code']}) 수신 → "
+            f"as_of 고정, {reclass}CS 분류 결과({classification.get('minor_name') or classification['minor_code']}) 수신 → "
             f"{route['label']} ({route['reason']})",
             ["claim", "intake", "applied_causes"])
 

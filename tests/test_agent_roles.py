@@ -181,6 +181,36 @@ def test_reclassified_intake_is_analysed_with_the_qa_label():
     assert triage("RMA-07936")["provisional"] is True
 
 
+def test_qa_reclassification_after_analysis_is_used_on_reanalysis(tmp_path, monkeypatch):
+    """FR-06 (effect-ai#54): QA changes the subcategory after the first analysis (ELEC02 쇼트 → ELEC01 오픈) and asks for
+    a re-analysis. Spring writes symptom_assessment.primary_label·reclassified_at and sends as_of = now; no new request
+    field. The first analysis time keeps the old label; the re-analysis uses the new one and the trace says so."""
+    import shutil
+    import sqlite3
+    from rma_agent.agents import runtime
+    from rma_agent.asof import analysis_start
+    db = tmp_path / "reclass.sqlite"
+    shutil.copyfile(runtime.get_runtime().conn.execute("pragma database_list").fetchone()[2], db)
+    conn = sqlite3.connect(db)
+    start = analysis_start(conn, "RMA-08927")
+    later = start[:10] + "T23:59:59" + start[19:]
+    conn.execute("""update symptom_assessment set primary_label='ELEC01', reclassified_at=?
+                    where rma_item_id in (select rma_item_id from rma_item where rma_id='RMA-08927')""", (later,))
+    conn.commit()
+    conn.close()
+    monkeypatch.setattr(runtime, "_runtime", runtime.Runtime(db))
+
+    first = run_analysis("RMA-08927")
+    assert first["result"]["classification"]["minor_code"] == "ELEC02"
+    assert "QA 재분류" not in first["trace"][0]["action"]
+
+    again = run_analysis("RMA-08927", as_of=later)
+    r = again["result"]
+    assert r["classification"]["minor_code"] == "ELEC01" and r["classification"]["minor_name"] == "오픈(단선)"
+    assert r["similar_cases"] and all(c["minor_code"] == "ELEC01" for c in r["similar_cases"])
+    assert "QA 재분류(ELEC02 → ELEC01)" in again["trace"][0]["action"]
+
+
 def test_manufacturing_answers_the_incident_question_without_the_loop():
     """No re-review loop: QA asks whether this is an ongoing incident and decides after manufacturing answers.
     The request carries no answer; manufacturing's reply is the judgement QA's verdict uses."""
