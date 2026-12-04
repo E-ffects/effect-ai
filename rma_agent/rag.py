@@ -59,7 +59,6 @@ class Doc:
     meta: dict = field(default_factory=dict)
     rma_id: str | None = None
     intake_label: str | None = None
-    private: str | None = None       # customer text inside `text`; masked before the text is embedded
 
 
 _IDENT = re.compile(r"[A-Za-z]{2,}[A-Za-z0-9_]*-[A-Za-z0-9-]+")   # OLE-02, LT-01603, RMA-08927, INV-26-0020
@@ -86,11 +85,11 @@ def build_docs(conn, masters, library):
         # Structured facts first: intake texts are mostly boilerplate (greetings, P/N, requests)
         text = (f"{minor} 반품 사례. 확정 원인 {cause.get('cause_name', c.cause_code)} ({pname(cause.get('process_id'))}, "
                 f"설비 {c.equipment_id or '특정 불가'}). 제품 {c.spec_id}, 검출 단계 {c.detection_stage}, Lot {c.lot_id or '미상'}.\n"
-                f"고객 원문: {c.raw_text[:300]}")
+                f"고객 원문: {privacy.clip(c.raw_text, 300)}")
         docs.append(Doc(f"CASE:{c.rma_id}", "CASE", c.applied_at, text, rma_id=c.rma_id, intake_label=c.intake_label,
-                        private=c.raw_text[:300], meta={
+                        meta={
             "rma_id": c.rma_id, "접수일": c.opened_at[:10], "증상": minor, "제품": c.spec_id,
-            "원문": c.raw_text[:200], "원인": cause.get("cause_name", c.cause_code), "공정": pname(cause.get("process_id")),
+            "원문": privacy.clip(c.raw_text, 200), "원인": cause.get("cause_name", c.cause_code), "공정": pname(cause.get("process_id")),
             "설비": c.equipment_id, "확정 여부": {"CONFIRMED": "확정", "PROBABLE": "추정"}.get(c.certainty, c.certainty),
             "조사": c.investigation_id}))
     for code, cause in causes.items():
@@ -159,15 +158,13 @@ class Embedder:
         from langchain_openai import OpenAIEmbeddings
         return OpenAIEmbeddings(model=EMBED_MODEL, dimensions=EMBED_DIM, timeout=20, max_retries=1)
 
-    def embed_docs(self, texts, private=None):
-        """Vectors for texts. private: {text: customer-text part of it}. Only texts not in the cache are sent, and
-        their customer-text part is masked first (privacy.mask_texts); a masking failure raises (nothing is sent)."""
+    def embed_docs(self, texts):
+        """Vectors for texts. Only texts not in the cache are sent, masked whole (privacy.mask_texts); a masking
+        failure raises (nothing is sent)."""
         missing = list(dict.fromkeys(t for t in texts if self.key(t) not in self.vectors))
         if missing:
             client = self._client()
-            parts = [(private or {}).get(t) for t in missing]
-            masked = iter(privacy.mask_texts([p for p in parts if p]))
-            sent = [t.replace(p, next(masked)) if p else t for t, p in zip(missing, parts)]
+            sent = privacy.mask_texts(missing)
             for i in range(0, len(missing), BATCH):
                 for text, vec in zip(missing[i:i + BATCH], client.embed_documents(sent[i:i + BATCH])):
                     self.vectors[self.key(text)] = np.asarray(vec, dtype=np.float32)
@@ -181,7 +178,8 @@ class Embedder:
         return np.stack([self.vectors[self.key(t)] for t in texts])
 
     def embed_query(self, text):
-        return np.asarray(self._client().embed_query(text), dtype=np.float32)
+        """The search query is a user's question: masked like everything else that leaves the server."""
+        return np.asarray(self._client().embed_query(privacy.mask_text(text)), dtype=np.float32)
 
 
 def _normalise(m):
@@ -205,7 +203,7 @@ class RagIndex:
     def attach_embeddings(self):
         """Embed the documents in memory (customer text masked); until this ends, or if it fails, search is character only."""
         try:
-            self.matrix = _normalise(embed_function(self.embedder, self.docs)([d.text for d in self.docs]))
+            self.matrix = _normalise(self.embedder.embed_docs([d.text for d in self.docs]))
         except Exception as exc:  # no key / outage / masking unavailable: character search only
             log.warning("RAG embeddings unavailable, character search only: %s", exc)
 
@@ -338,15 +336,6 @@ def get_index(build_if_missing=True):
     return index
 
 
-def embed_function(embedder, docs):
-    """texts -> vectors for these docs; with the OpenAI Embedder the customer text inside each document is masked
-    before it is sent (Embedder.embed_docs private=). Test embedders that send nothing are called as they are."""
-    if not isinstance(embedder, Embedder):
-        return embedder.embed_docs
-    private = {d.text: d.private for d in docs if d.private}
-    return lambda texts: embedder.embed_docs(texts, private=private)
-
-
 def _open_store(docs, embedder, corpus):
     """The pgvector store synced with docs when RMA_RAG_STORE=pgvector, else None (memory). Never raises."""
     global _store_problem
@@ -357,7 +346,7 @@ def _open_store(docs, embedder, corpus):
     try:
         # the masking version is part of the stored text hash: vectors made from differently masked text are redone
         store = rag_store.PgVectorStore(rag_store.url(), corpus, f"{EMBED_MODEL}|{privacy.embed_tag()}", EMBED_DIM)
-        added, deleted, total = store.sync(docs, embed_function(embedder, docs))
+        added, deleted, total = store.sync(docs, embedder.embed_docs)
         log.info("RAG pgvector: %d documents (%d embedded or changed, %d removed)", total, added, deleted)
         return store
     except Exception as exc:

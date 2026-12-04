@@ -1,4 +1,8 @@
-"""Masking of customer intake text (raw_text) before it leaves the server (OpenAI, embeddings, LangSmith).
+"""Masking of everything that leaves the server (OpenAI LLM, embeddings, LangSmith).
+
+Outbound gate: every external call masks its whole payload here, not selected fields, so a new field or a new
+question path is covered without being listed. llm.generate -> mask_payload(facts), rag.Embedder -> mask_texts,
+LangSmith -> scrub_trace. Mail headers and signature blocks are dropped before the other steps.
 
 mask_text(text) replaces personal data and company names with type tokens ([이름], [회사], [주소], [전화], [이메일], ...):
   1. protected domain tokens are kept: P/N, Lot, D/C, customer codes (A08), quantities, identifiers (OLE-02, RMA-08927)
@@ -8,8 +12,8 @@ mask_text(text) replaces personal data and company names with type tokens ([이�
 The model runs inside this process; text is never sent anywhere to be masked.
 Choice and numbers: results/20261201_pii_masking.md (names 100%, companies 84%, addresses 99%, 0 domain tokens damaged).
 
-safety_net(text) runs rules 2-3 only (no NER, under 1 ms). llm.generate applies it to the whole prompt so contact
-details that reach the LLM by another path are still removed, and logs a warning when it finds any.
+safety_net(text) runs rules 2-3 only (no NER, under 1 ms). llm.generate applies it to the whole prompt (instruction
+and keys too) as a second check, and logs a warning when it finds any.
 
 Settings:
   RMA_MASKING    on (default): rules + NER. The model files must exist; otherwise MaskingError (fail closed).
@@ -81,6 +85,64 @@ RULES = [
     ("PHONE", re.compile(r"(?<![\d-])(?:\+82[- .]?\(?0?\)?\s?|0)\d{1,2}[)\- .]\s?\d{3,4}[- .]?\d{4}(?![\d-])")),
     ("PHONE", re.compile(r"(?<!\d)01[016789]\d{7,8}(?!\d)")),
 ]
+# Korean street / lot-number address, from the province or "OO시 OO구" to the building number: the whole span, so the
+# city and district names do not survive next to a masked street (the NER alone left "서울[주소]시 테스트[주소]")
+_PROVINCE = (r"(?:서울|부산|대구|인천|광주|대전|울산|세종|경기|강원|충청[남북]|전라[남북]|경상[남북]|충[남북]|전[남북]|경[남북]|제주)"
+             r"(?:특별자치시|특별자치도|특별시|광역시|도|시)?(?![가-힣])")
+ADDRESS = re.compile(
+    rf"(?:{_PROVINCE}|[가-힣]{{1,6}}시(?=\s+[가-힣]{{1,6}}(?:구|군)\s))"
+    r"(?:\s+[가-힣0-9]{1,10}(?:시|군|구|읍|면|동|리))*"
+    r"\s+[가-힣0-9·]{1,15}(?:로|길|거리|가|동|읍|면|리)(?:\s?\d+번?길)?\s*(?:지하\s?)?\d+(?:-\d+)?(?:번지)?"
+    r"(?:[ ,]+\d+(?:동|층|호))*(?:\s?\([^)\n]{1,20}\))?")
+RULES.append(("ADDRESS", ADDRESS))
+
+# ---------- mail structure
+_HEADER = re.compile(r"(?im)^([ \t>]*(?:From|To|Cc|Bcc|Sent|보낸 ?사람|받는 ?사람|참조|보낸 ?날짜)[ \t]*:)[ \t]*\S.*$")
+_SIGN_OFF = re.compile(r"(?i)^(?:--+|(?:best|kind|warm)?\s*regards,?|sincerely,?|thanks,?|[가-힣 ]{2,12}\s(?:드림|올림))$")
+# a line with analysis data or a sentence stays (its contact details are still masked in place)
+_CONTENT = re.compile(r"PCB-|LT-\d|RMA-\d|D/C|\d\s?(?:pcs|PCS|ea|EA)|(?:다|요|까|죠)[.?!]?$|[.?!]$|^[ \t>]*(?:Subject|제목)[ \t]*:")
+
+
+def _is_content(line):
+    words = get_profile().get("symptom_words") or ()
+    return len(line) > 80 or bool(_CONTENT.search(line)) or "불량" in line or any(w in line for w in words)
+
+
+def _is_contact(line):
+    return any(rx.search(line) for typ, rx in RULES if typ in ("EMAIL", "PHONE", "ADDRESS")) or bool(LEGAL_FORM.search(line))
+
+
+def strip_mail_blocks(text):
+    """Text without mail header values and signature blocks: a run of non-sentence lines holding a phone, e-mail,
+    address or company form, or following a sign-off, becomes "[서명]". Names and company names without a legal form
+    sit in those blocks and need no recognition there."""
+    if not text or "\n" not in text:
+        return text
+    lines = _HEADER.sub(r"\1 [메일 헤더]", text).split("\n")
+    out, run, signed = [], [], False
+
+    def flush():
+        nonlocal signed
+        if run and (signed or any(_is_contact(l) or _SIGN_OFF.match(l.strip()) for l in run)):
+            if not out or out[-1] != "[서명]":
+                out.append("[서명]")
+        else:
+            out.extend(run)
+        run.clear()
+    for line in lines:
+        bare = line.strip()
+        if _SIGN_OFF.match(bare):
+            run.append(line)
+            signed = True
+        elif not bare or _is_content(bare) or "[메일 헤더]" in bare:
+            flush()
+            if bare:
+                signed = False
+            out.append(line)
+        else:
+            run.append(line)
+    flush()
+    return "\n".join(out)
 LEGAL_FORM = re.compile(r"(?:주식회사|유한회사|\(주\)|\(유\)|㈜)\s?[가-힣A-Za-z0-9&]+"
                         r"|[가-힣A-Za-z0-9&]+\s?(?:주식회사|유한회사|\(주\)|\(유\)|㈜)")
 
@@ -88,7 +150,7 @@ LEGAL_FORM = re.compile(r"(?:주식회사|유한회사|\(주\)|\(유\)|㈜)\s?[�
 # Process and symptom words the NER has read as names (loaded from active domain profile).
 # Words of the master tables (symptoms, causes, processes, escapes) are added at first use (_domain_terms).
 DOMAIN_TERMS = _profile_domain_terms()
-JOSA = ("으로", "에서", "에게", "까지", "부터", "이", "가", "은", "는", "을", "를", "의", "에", "도", "로", "와", "과", "만")
+JOSA = ("입니다", "으로", "에서", "에게", "까지", "부터", "이", "가", "은", "는", "을", "를", "의", "에", "도", "로", "와", "과", "만")
 
 
 class MaskingError(RuntimeError):
@@ -121,7 +183,7 @@ _terms, _terms_lock = None, threading.Lock()
 
 
 def _domain_terms():
-    """DOMAIN_TERMS and the Korean words of the master tables (never names). Static list only if the DB is not there."""
+    """DOMAIN_TERMS and the words of the master tables (never names). Static list only if the DB is not there."""
     global _terms
     with _terms_lock:
         if _terms is None:
@@ -134,7 +196,7 @@ def _domain_terms():
                                       ("escapes", ("escape_name", "description"))):
                     for row in masters[table].values():
                         for f in fields:
-                            words.update(re.findall(r"[가-힣]{2,}", row.get(f) or ""))
+                            words.update(re.findall(r"[가-힣]+|[A-Za-z]+", row.get(f) or ""))
             except Exception as exc:
                 log.warning("master words for masking not loaded, built-in list only: %s", exc)
             _terms = frozenset(words)
@@ -274,15 +336,23 @@ def _starts_inside_word(span, text):
     return typ == "ORG" and s > 0 and "가" <= text[s - 1] <= "힣"
 
 
+def _script(ch):
+    """"ko", "en" or "" (not a letter)."""
+    return "ko" if "가" <= ch <= "힣" else "en" if ch.isascii() and ch.isalpha() else ""
+
+
 def _to_word(span, text):
-    """Extend a name or company span to the whole Korean word ("한빛" of "한빛전장", "피던스" of "임피던스가",
-    "홍길동" of "홍길동님"): masking a little more is safe, and the whole word can be checked against the domain words."""
+    """Extend a name or company span to the whole word ("한빛" of "한빛전장", "피던스" of "임피던스가", "홍길동" of
+    "홍길동님", "ot" of "Lot"): masking a little more is safe, and the whole word can be checked against the domain
+    words."""
     s, e, typ = span
     if typ in ("PERSON", "ORG"):
-        while s > 0 and "가" <= text[s - 1] <= "힣":
-            s -= 1
-        while e < len(text) and "가" <= text[e] <= "힣":
-            e += 1
+        if _script(text[s]):
+            while s > 0 and _script(text[s - 1]) == _script(text[s]):
+                s -= 1
+        if _script(text[e - 1]):
+            while e < len(text) and _script(text[e]) == _script(text[e - 1]):
+                e += 1
     return s, e, typ
 
 
@@ -298,7 +368,19 @@ def _domain_word(span, text):
 
 def embed_tag():
     """Part of the embedding cache key: vectors made from differently masked text are not reused."""
-    return "off" if mode() == "off" else f"{mode()}:{MODEL_REVISION[:8]}:3"
+    return "off" if mode() == "off" else f"{mode()}:{MODEL_REVISION[:8]}:4"
+
+
+def _repeats(text, spans):
+    """Other occurrences of every name or company found once in this text ("(주)누리반도체" also hides a later
+    "누리반도체")."""
+    words = set()
+    for s, e, typ in spans:
+        if typ in ("PERSON", "ORG"):
+            word = re.sub(r"주식회사|유한회사|\(주\)|\(유\)|㈜", "", text[s:e]).strip()
+            if len(word) >= 3 and not _domain_word((0, len(word), typ), word):
+                words.add((word, typ))
+    return _unprotected([(m.start(), m.end(), typ) for word, typ in words for m in re.finditer(re.escape(word), text)], text)
 
 
 def _replace(text, spans):
@@ -345,6 +427,9 @@ def mask_texts(texts):
     todo = [i for i, (k, o) in enumerate(zip(keys, out)) if k and o is None]
     if not todo:
         return out
+    texts = list(texts)
+    for i in todo:
+        texts[i] = strip_mail_blocks(texts[i])
     spans = {i: _rule_spans(texts[i]) + _unprotected(_dictionary_spans(texts[i]) +
                                                       [(m.start(), m.end(), "ORG") for m in LEGAL_FORM.finditer(texts[i])],
                                                       texts[i]) for i in todo}
@@ -365,13 +450,65 @@ def mask_texts(texts):
         if len(_cache) > CACHE_LIMIT:
             _cache.clear()
         for i in todo:
-            out[i] = _cache[keys[i]] = _replace(texts[i], spans[i])
+            out[i] = _cache[keys[i]] = _replace(texts[i], spans[i] + _repeats(texts[i], spans[i]))
     return out
 
 
 def mask_text(text):
     """Masked copy of one text ("" and None are returned as is)."""
     return mask_texts([text])[0] if text else text
+
+
+_ENUM = re.compile(r"[A-Z][A-Z0-9_]*")        # codes such as ROOT_CAUSE_PENDING: left as they are
+_LETTERS = re.compile(r"[A-Za-z가-힣]")
+
+
+def _needs_ner(value):
+    """False for enum codes and for values without letters (numbers, dates, phone numbers: the rules cover those)."""
+    return bool(_LETTERS.search(value)) and not _ENUM.fullmatch(value)
+
+
+def _rules_only(value):
+    return value if _ENUM.fullmatch(value) else safety_net(value)[0]
+
+
+def mask_payload(value):
+    """A copy of a JSON-like value with every string masked (keys are kept; safety_net sees them in the prompt).
+    Raises MaskingError: the caller must not send the payload."""
+    found = []
+
+    def collect(v):
+        if isinstance(v, dict):
+            for item in v.values():
+                collect(item)
+        elif isinstance(v, (list, tuple)):
+            for item in v:
+                collect(item)
+        elif isinstance(v, str) and _needs_ner(v):
+            found.append(v)
+    collect(value)
+    masked = dict(zip(found, mask_texts(found))) if found else {}
+
+    def rebuild(v):
+        if isinstance(v, dict):
+            return {k: rebuild(item) for k, item in v.items()}
+        if isinstance(v, (list, tuple)):
+            return [rebuild(item) for item in v]
+        if not isinstance(v, str):
+            return v
+        return masked[v] if v in masked else _rules_only(v)
+    return rebuild(value)
+
+
+def clip(text, n):
+    """The first n characters without a cut value at the end: half a phone number or address no longer matches the
+    rules, so the text is cut at a space and trailing digits are dropped."""
+    if not text or len(text) <= n:
+        return text
+    head = text[:n]
+    cut = max(head.rfind(" "), head.rfind("\n"))
+    head = head[:cut] if cut > n // 2 else head
+    return re.sub(r"(?:[\s+(]*\d[\d\-. ()]*|\S*@\S*)$", "", head).rstrip()
 
 
 def safety_net(text):
@@ -383,30 +520,27 @@ def safety_net(text):
 
 
 # ---------- LangSmith
-RAW_KEYS = {"raw_text", "snippet", "원문", "원문 근거", "evidence_spans", "text"}
-
-
-def _scrub(value, raw=False):
+def _scrub(value):
     if isinstance(value, dict):
-        return {k: _scrub(v, raw or k in RAW_KEYS) for k, v in value.items()}
+        return {k: _scrub(v) for k, v in value.items()}
     if hasattr(value, "_asdict"):          # NamedTuple rows (past cases); before the tuple check to keep field names
-        return _scrub(value._asdict(), raw)
+        return _scrub(value._asdict())
     if isinstance(value, (list, tuple)):
-        return [_scrub(v, raw) for v in value]
+        return [_scrub(v) for v in value]
     if isinstance(value, str):
-        if raw:
-            try:
-                return mask_text(value)
-            except MaskingError:
-                return "[원문 생략: 마스킹 불가]"
-        return safety_net(value)[0]
+        if not _needs_ner(value):
+            return _rules_only(value)
+        try:
+            return mask_text(value)
+        except MaskingError:
+            return "[생략: 마스킹 불가]"
     if hasattr(value, "__dataclass_fields__"):
-        return _scrub({k: getattr(value, k) for k in value.__dataclass_fields__}, raw)
+        return _scrub({k: getattr(value, k) for k in value.__dataclass_fields__})
     return value
 
 
 def scrub_trace(data):
-    """LangSmith hide_inputs/hide_outputs: customer text fields masked, every other string through the safety net."""
+    """LangSmith hide_inputs/hide_outputs: every string masked like any other outbound payload."""
     try:
         return _scrub(data or {})
     except Exception as exc:  # never break tracing; drop the payload instead of sending it unmasked
