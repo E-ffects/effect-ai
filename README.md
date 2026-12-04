@@ -2,45 +2,174 @@
 
 E!ffect 팀 RMA 분석 AI Agent의 AI/DATA 저장소다. 에이전트 5개(CS, 오케스트레이터, QA, 제조, 원인분석)를 LangGraph 그래프로 묶었고, LangSmith로 실행을 추적한다. AI 서버(FastAPI, 구태우)는 `rma_agent`의 함수 5개(`classify`, `triage`, `run_analysis`, `similar_cases`, `refresh_cases`)만 호출한다(`docs/api_spec.md` 1-5). **연결 방법은 `docs/integration_guide.md`.**
 
-## 준비
+## 처음 실행하기 (제출본, 이 순서대로)
+이 절만 따라 하면 제출한 두 zip으로 테스트, 분석, AI 서버, 배치 작업까지 돌릴 수 있다. 명령은 모두 저장소 루트(`effect-ai/`)에서 실행한다. 아래 명령과 결과는 2026-12-04에 두 zip을 새 폴더에 풀어 새 가상환경에서 그대로 실행해 확인했다(macOS, Python 3.11).
+
+### 0. 필요한 것
+| 항목 | 내용 |
+|---|---|
+| Python | 3.10 ~ 3.12 (확인 3.11, 배포 이미지 3.12) |
+| 디스크 | 약 600MB (데이터 256MB, 가상환경 약 300MB) |
+| 인터넷 | `pip install` 때만. 개인정보 가림 모델(선택)을 받을 때 Hugging Face 접속 |
+| OpenAI API 키 | **없어도 된다.** 없으면 문장(원인 설명·회신 초안·챗봇 답변)만 정해진 템플릿으로 나오고, 분류·원인 순위·근거·재발 판정은 같다 |
+| 외부 서비스 | 필요 없음. DB는 파일(SQLite)로 들어 있다. 팀 PostgreSQL·LangSmith는 선택 |
+
+### 1. 압축 풀기
+제출 파일은 두 개다.
+- `[울산_1반_2조]_effect-ai.zip`: 코드 (커밋된 파일만, 228개)
+- `[울산_1반_2조]_effect-ai_data.zip`: 데이터 `pcb_rma_v6.sqlite`와 `README.md`
+
+코드 zip을 풀면 `effect-ai/` 폴더가 생긴다. 데이터 zip은 그 안의 `effect-ai/data/`에 푼다.
 ```bash
-pip install -r requirements.txt
+python3 -m zipfile -e "[울산_1반_2조]_effect-ai.zip" .
+python3 -m zipfile -e "[울산_1반_2조]_effect-ai_data.zip" effect-ai/data/
+cd effect-ai
+ls data/        # README.md  pcb_rma_v6.sqlite
 ```
-`data/pcb_rma_v6.sqlite`가 필요하다(없으면 v5·v4 순서로 찾는다). 팀 PostgreSQL을 쓰면 `RMA_DATABASE_URL`만 넣는다. 받는 방법은 `data/README.md`를, 데이터를 만드는 스크립트와 버전별 체크섬은 `datagen/README.md`를 본다. 데이터 파일, `.env`, API 키는 커밋하지 않는다(`.gitignore`에 등록됨).
+- Windows는 탐색기에서 "압축 풀기"로 풀고, `pcb_rma_v6.sqlite`를 `effect-ai\data\`로 옮겨도 된다.
+- **macOS 기본 `unzip` 명령은 쓰지 않는다.** 한글 파일명(`datagen/docs/`의 7개)에서 오류가 난다. Finder 더블클릭이나 위 `python3 -m zipfile`은 문제없다.
+- 데이터 파일을 다른 곳에 두려면 `.env`에 `RMA_DB=경로`를 넣는다.
 
-## 제출본 구동 (데이터·배치 작업)
-제출 파일은 두 개다. 코드 `[울산_1반_2조]_effect-ai.zip`(커밋된 코드만)과 데이터 `[울산_1반_2조]_effect-ai_data.zip`.
-
-**1. 데이터 놓기.** 데이터 zip의 `pcb_rma_v6.sqlite`(압축 34MB, 풀면 244MB)를 `data/`에 둔다. 2026-01 ~ 12월 PCB 반품 10,610건과 공정·검사·자재 이력을 담은 **합성 데이터**다(실제 고객 정보 없음). 같은 파일을 `datagen/run_all.sh`로 다시 만들 수 있다(`datagen/README.md`). 운영(k8s)에서는 파일 대신 팀 PostgreSQL을 읽는다(`RMA_DATABASE_URL`).
-
-**2. 설치와 확인.**
+### 2. 가상환경과 설치 (약 1분)
 ```bash
-pip install -r requirements.txt
-cp .env.example .env            # OPENAI_API_KEY를 넣는다. 키가 없으면 RMA_LLM=off: 문장만 템플릿, 순위·근거는 같다
-python -m rma_agent.privacy fetch   # 개인정보 가림 모델(15MB)을 models/pii에 받는다
-python -m pytest -q tests           # 테스트는 LLM을 부르지 않는다
+python3 -m venv .venv
+source .venv/bin/activate          # Windows PowerShell: .venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
 ```
 
-**3. 실행.**
+### 3. 설정 파일 `.env`
 ```bash
-RMA_AUTH=off uvicorn server.app:create_app --factory --port 8080   # AI 서버(로컬, 토큰 검사 끔). API는 docs/api_spec.md
+cp .env.example .env               # Windows: copy .env.example .env
 ```
-```python
-from rma_agent import run_analysis, chat
-run_analysis("RMA-08927")   # 원인 분석. 결과 예시는 samples/RMA-08927.json
-chat({"audience": "QUALITY", "message": "이번 달 반품 몇 건이야?", "scope": {"type": "GENERAL"}, "today": "2026-12-03"})
-```
-- 챗봇 검색 색인(RAG)은 서버가 시작할 때 만든다. 글자 검색은 바로 쓸 수 있고(`/ai/v1/status`의 `rag: lexical`), 벡터는 뒤에서 OpenAI 임베딩으로 만들어 `data/rag/`에 저장한다(노트북에서 약 1분, 끝나면 `rag: hybrid`, 다음 시작부터는 저장된 파일을 바로 읽음). 제출 데이터에는 넣지 않았다.
+- **키 없이 빠르게 보기:** `.env`의 `RMA_LLM=openai:gpt-5.4-mini`를 `RMA_LLM=off`로 바꾼다. 분석 1건 약 0.6초.
+- **LLM 문장까지 보기:** `OPENAI_API_KEY=`에 키를 넣고 `RMA_LLM`은 그대로 둔다. 분석 1건 약 10초. 이때 4번의 개인정보 가림 모델도 받는다. 모델이 없으면 고객 원문을 외부 LLM에 보내지 않고 템플릿 문장으로 대신한다(안전한 쪽으로 실패).
+- **대표 수치와 같은 원인 순위:** `RMA_CAUSE_RANKER=models/cause_ranker_v6.json`을 넣으면 학습된 재정렬 모델을 켠다(대표 수치 원인@1 90.9%가 이 설정). 비우면 규칙 점수만 쓴다.
+- 나머지 변수는 비워 둬도 된다. 뜻은 아래 「설정」 절과 `docs/integration_guide.md` 2장에 있다.
 
-**4. 배치 작업.** `pip install -r requirements-batch.txt`(scikit-learn)를 더 설치한다. 저장소 루트에서 실행하고, 결과는 `--out-dir`에 `report.md`·`summary.json`으로 남는다. 모두 LLM을 끄고 돈다(비용 0). 운영에서는 k8s CronJob이 같은 명령을 `batch` 이미지(`docker build --target batch .`)로 실행한다. 자세한 내용은 `docs/mlops.md`.
+### 4. (선택) 개인정보 가림 모델 받기
+```bash
+python -m rma_agent.privacy fetch  # models/pii 에 약 15MB. 받은 파일은 SHA-256으로 검사한다
+```
+LLM을 쓸 때만 필요하다. 받으면 고객 원문의 이름·전화·이메일·주소·회사명을 가린 뒤에만 LLM에 보낸다(`results/20261201_pii_masking.md`).
+
+### 5. 테스트 (약 20초)
+```bash
+python -m pytest -q tests
+```
+- 결과: `345 passed, 10 skipped`. 건너뛴 10개는 이 환경에 없는 것이 필요한 테스트다: 4번 개인정보 모델(7개), 8번 배치 패키지 scikit-learn(1개), 이전 데이터 v5(1개), pgvector가 있는 PostgreSQL(1개). 4번과 8번 설치까지 하면 `353 passed, 2 skipped`(약 50초).
+- 테스트는 LLM을 부르지 않는다(`tests/conftest.py`가 `RMA_LLM=off`로 고정). 키가 없어도 통과한다.
+
+### 6. 파이썬에서 바로 써 보기
+```bash
+python - <<'EOF'
+import json
+from rma_agent import classify, triage, run_analysis, similar_cases, chat
+
+# 1) 고객 원문 → 소분류 (FR-01)
+print(json.dumps(classify("P/N PCB-ECU6-A1 Lot LT-01603 ICT 검사에서 숏트 불량 109pcs 발생했습니다.",
+                          detection_stage="ICT_FUNCTION", part_no="PCB-ECU6-A1"), ensure_ascii=False)[:400])
+
+# 2) 접수 건의 QA 판정안
+print(json.dumps(triage("RMA-08927"), ensure_ascii=False)[:300])
+
+# 3) 원인 분석 (5개 에이전트). 전체 응답 예시는 samples/RMA-08927.json
+out = run_analysis("RMA-08927")
+print(out["status"], [c["cause_code"] for c in out["result"]["cause_candidates"]])
+
+# 4) 유사 사례 (최대 5건)
+print([c["rma_id"] for c in similar_cases("RMA-08927")["items"]])
+
+# 5) 챗봇 질문
+print(chat({"audience": "QUALITY", "message": "이번 달 반품 몇 건이야?",
+            "scope": {"type": "GENERAL"}, "today": "2026-12-03"})["answer"][:300])
+EOF
+```
+- Windows는 `python - <<'EOF'`와 `EOF` 사이의 코드를 `try.py`로 저장하고 `python try.py`로 돌린다.
+- 반품 ID는 `RMA-00001` ~ `RMA-10610`이다. 응답 형식은 `docs/api_spec.md` 3장(3-1 분류, 3-3 분석, 3-4 유사 사례, 3-7 판정안, 3-9 챗봇).
+- 미리 만든 응답 6건(공정 원인, 자재 원인, 재발 사건, 정보 부족 재질의 등)은 `samples/`에 있다(`samples/README.md`).
+
+### 7. AI 서버 실행 (FastAPI)
+```bash
+RMA_AUTH=off uvicorn server.app:create_app --factory --port 8080
+# Windows PowerShell: $env:RMA_AUTH="off"; uvicorn server.app:create_app --factory --port 8080
+```
+`RMA_AUTH=off`는 서비스 토큰 검사를 끄는 로컬 전용 설정이다. 운영에서는 Spring이 발급한 토큰만 받는다. 다른 터미널에서:
+```bash
+curl -s localhost:8080/ai/v1/status          # db: ok, llm: off|ok, rag: lexical → 잠시 뒤 hybrid(키가 있을 때)
+curl -s -X POST localhost:8080/ai/v1/classify -H 'Content-Type: application/json' \
+  -d '{"raw_text":"ICT 검사에서 숏트 불량이 발생했습니다","reported_part_no":"PCB-ECU6-A1","detection_stage":"ICT_FUNCTION"}'
+curl -s -X POST localhost:8080/ai/v1/analyses -H 'Content-Type: application/json' -d '{"rma_id":"RMA-08927"}'
+#   → {"analysis_id":"ana-20261204-08927-…","status":"QUEUED",…}. 그 ID로 결과를 받는다(1초쯤 뒤 SUCCEEDED):
+curl -s localhost:8080/ai/v1/analyses/ana-20261204-08927-…
+curl -s "localhost:8080/ai/v1/claims/RMA-08927/similar?limit=5"
+curl -s -X POST localhost:8080/ai/v1/chat -H 'Content-Type: application/json' \
+  -d '{"audience":"QUALITY","message":"이번 달 반품 몇 건이야?","scope":{"type":"GENERAL"},"today":"2026-12-03"}'
+```
+- 챗봇 검색 색인(RAG)은 서버가 시작할 때 만든다(약 3초). 글자 검색은 바로 쓸 수 있고(`/status`의 `rag: lexical`), OpenAI 키가 있으면 벡터를 뒤에서 만들어 `data/rag/`에 저장한다(약 1분, 끝나면 `rag: hybrid`, 다음 시작부터는 저장된 파일을 바로 읽음). 이 색인은 제출 데이터에 넣지 않았다.
+
+브라우저에서 `http://localhost:8080/docs`를 열면 모든 경로를 직접 눌러 볼 수 있다(FastAPI 자동 문서).
+
+| 경로 | 하는 일 |
+|---|---|
+| `POST /ai/v1/classify` | 고객 원문 → 소분류, 정보 부족이면 재질의 문장 |
+| `POST /ai/v1/triage` | 접수 건의 QA 판정안 |
+| `POST /ai/v1/analyses`, `GET /ai/v1/analyses/{id}` | 원인 분석 작업 시작·결과 조회(진행 단계 포함) |
+| `POST /ai/v1/followups` | QA가 확정한 원인으로 개선안·회신 초안 다시 만들기 |
+| `GET /ai/v1/claims/{rma_id}/similar` | 유사 사례 |
+| `POST /ai/v1/chat` | 에이전트 패널 질문(챗봇) |
+| `POST /ai/v1/cases/refresh` | 새로 승인된 판정을 사례·검색 색인에 반영 |
+| `GET /ai/v1/priority/patterns`, `/priority/responses` | 불량 패턴·대응 우선순위 |
+| `GET /ai/v1/live`, `/ready`, `/status` | 상태 확인(쿠버네티스 점검용) |
+
+### 8. 배치 작업 (MLOps)
+```bash
+python -m pip install -r requirements-batch.txt   # scikit-learn. 학습할 때만 필요(서버는 모델 JSON만 읽음)
+```
+모두 LLM을 부르지 않는다(비용 0). 재학습·관문·분포 변화는 각각 약 3~4분 걸리고 그동안 화면 출력이 없다. 결과는 `--out-dir` 폴더에 `report.md`(사람이 읽는 보고서)와 `summary.json`으로 남는다. 운영에서는 쿠버네티스 CronJob이 같은 명령을 `batch` 이미지(`docker build --target batch .`)로 실행하고 결과를 S3(`mlops/…`)와 MLflow에 올린다. 자세한 내용은 `docs/mlops.md`.
 
 | 작업 | 명령 | 하는 일 |
 |---|---|---|
-| 재학습(월별) | `python scripts/retrain.py --until 2026-12-01 --out-dir out/retrain` | 원인 재정렬·유사 사례 모델을 다시 학습하고, 직전 한 달 성능이 떨어지지 않을 때만 교체 후보(`REPLACE`)를 만든다 |
-| 회귀 평가 관문 | `python scripts/eval_gate.py --db data/pcb_rma_v6.sqlite --out-dir out/gate` | 코드·모델 변경 전후 적중률을 비교해 떨어지면 실패(종료 코드 2) |
-| 분포 변화(주별) | `python scripts/drift_report.py --week 2026-11-23 --out-dir out/drift` | 접수 증상·고객사·품번·AI 1순위 원인의 분포 변화(PSI) 리포트 |
-| 사례·색인 새로고침 | AI 서버가 `RMA_REFRESH_CHECK_S`(기본 300초)마다 자동 실행 | 새로 승인된 원인 판정을 사례 저장소와 챗봇 색인에 반영 |
-| 챗봇 평가 | `python scripts/eval_chat.py --out results/chat_eval.md` | 챗봇 263문항(QA·CS, 흔들림 검사 포함) 채점. LLM 키 필요 |
+| 월간 재학습 | `python scripts/retrain.py --until 2026-12-01 --out-dir out/retrain` | 원인 재정렬·유사 사례 모델을 다시 학습하고, 직전 한 달 성능이 떨어지지 않을 때만 교체 후보(`REPLACE`)를 낸다. 적용은 담당자 승인 후 `--apply` |
+| 회귀 평가 관문 | `python scripts/eval_gate.py --db data/pcb_rma_v6.sqlite --out-dir out/gate` | 코드·모델 변경 전후 적중률을 기준값(`eval/baseline.json`)과 비교해 떨어지면 실패(종료 코드 2). 배포 전 GitHub Actions에서 돈다 |
+| 주간 분포 변화 | `python scripts/drift_report.py --week 2026-11-23 --out-dir out/drift` | 접수 증상·고객사·품번·AI 1순위 원인의 분포 변화(PSI) 보고서 |
+| 사례·색인 새로고침 | 서버가 `RMA_REFRESH_CHECK_S`(기본 300초)마다 자동 실행 | 새로 승인된 원인 판정을 사례 저장소와 챗봇 색인에 반영 |
+| 챗봇 평가 | `python scripts/eval_chat.py --out results/chat_eval.md` | 챗봇 263문항 채점. **OpenAI 키 필요** |
+| 원인 정확도 평가 | `python -m rma_agent.evaluate -p B C --start 2026-10-01 --limit 300 --no-save` | 시간 순서대로 접수를 넣어 원인·공정·장비 적중률 계산(아래 「현재 결과」). `--limit`을 빼면 2,537건 전체 |
+
+### 9. 데이터 설명
+- `pcb_rma_v6.sqlite`(압축 34MB, 풀면 256MB): 팀이 만든 **PCB 반품(RMA) 합성 데이터**다. 실제 고객 정보는 없다. 제공받은 샘플은 공정 연결과 시간 순서가 맞지 않아 직접 생성했다.
+- 기간 2026-01-06 ~ 2026-12-31, 반품 10,610건. 테이블 46개, 뷰 10개: 고객·제품·Lot·공정 실행·설비 이벤트·자재 Lot·검사·출하·반품·원인 판정·시정 조치·재발 검토·손실 등. 컬럼 설명은 `datagen/docs/데이터사전_v4.md`(v6도 구조 같음).
+- 재발 사건 5개, 헛신호(원인과 무관한 공정 이상), 실제 같은 고객 문장을 일부러 넣었다(`datagen/docs/PCB_RMA_v5_설계.md`).
+- 만드는 방법: `datagen/run_all.sh`가 v5를 만든다(`datagen/README.md`). v6는 v5의 모든 날짜를 1년 뒤로 옮겨 Spring과 같은 2026년 기준으로 맞춘 팀 공식본이다(내용은 v5와 같음).
+- SQLite 형식으로 낸 이유: 서비스가 이 파일을 그대로 읽어 DB 서버 없이 돌고, 테이블 46개의 관계(외래 키·뷰)를 한 파일로 유지한다. 팀 PostgreSQL로 옮기는 방법은 `db/postgres/README.md`.
+- 팀 PostgreSQL을 쓰면 파일 대신 `.env`에 `RMA_DATABASE_URL`(읽기 전용 계정)과 `RMA_DB_SCHEMA=pcb`를 넣는다. 운영(쿠버네티스)은 이 방식이다. 결과는 SQLite와 같다.
+- 데이터 파일, `.env`, API 키는 git에 올리지 않는다(`.gitignore`).
+- 평가 정답(`eval/`)은 분석 시점 이후의 정보라서 예측 코드에서 읽지 않는다(`rma_agent/truth.py`, `tests/test_asof.py`).
+
+### 10. 문제 해결
+| 증상 | 원인과 해결 |
+|---|---|
+| `no such table` 또는 데이터 파일을 못 찾음 | `data/pcb_rma_v6.sqlite` 위치 확인. 다른 곳이면 `.env`에 `RMA_DB=경로` |
+| `unzip`에서 `write error` | macOS 기본 `unzip`의 한글 파일명 문제. 1번의 `python3 -m zipfile`이나 Finder로 푼다 |
+| 응답에 경고 `LLM_UNAVAILABLE`, 상태 `PARTIAL` | LLM 키가 없거나 호출 실패. 문장만 템플릿이고 순위·근거는 그대로다 |
+| `/status`의 `masking`이 모델 없음 | 4번 `python -m rma_agent.privacy fetch`. LLM을 안 쓰면 무시해도 된다 |
+| 서버 401 | `RMA_AUTH=off`를 빠뜨림(로컬 실행 시) |
+| `ModuleNotFoundError: sklearn` | 배치 작업은 `requirements-batch.txt`를 더 설치 |
+
+### 11. 문서 안내
+| 문서 | 내용 |
+|---|---|
+| `README.md` (이 파일) | 실행 방법, 구조, 에이전트 흐름, 평가 결과 |
+| `docs/api_spec.md` | AI 서버 API 명세(요청·응답 필드 전체) |
+| `docs/integration_guide.md` | Spring·FastAPI·LangSmith 연결 방법, 환경 변수 표 |
+| `docs/mlops.md` | 재학습·분포 변화·평가 관문, CronJob·S3·MLflow 운영 |
+| `data/README.md` | 데이터 파일 버전과 위치 |
+| `datagen/README.md`, `datagen/docs/` | 데이터 생성 스크립트, 데이터 사전, 버전별 변경 내역 |
+| `db/postgres/README.md` | SQLite → PostgreSQL 적재 |
+| `samples/README.md` | 실제 응답 예시 6건 |
+| `results/*.md` | 평가 결과 기록(날짜별). 대표 수치는 아래 「현재 결과」 |
+
+**대표 수치 근거:** 원인@1 90.9%·원인@3 98.7%(학습에 안 쓴 2026-10~12월 2,537건, 원인 재정렬 모델 켬. 끄면 원인@1 86.9%) `results/20261203_oos_accuracy.md` · 유사 사례 Hit@5 90%(정답 20건)·93.6%(11월 642건) `results/20261201_similar_weights_v6.md`, `results/20261201_retrain_v6.md` · 챗봇 263문항 중 261 통과 `results/20261203_chat_cs_eval_v6.md`(BUG-14 조치 #58 뒤 다시 돌려 262) · 재발 사건 5/5 탐지 `results/20261130_recurrence_lot_v6_confirmed.md`.
 
 ## 구조
 | 파일 | 역할 |
@@ -69,7 +198,7 @@ chat({"audience": "QUALITY", "message": "이번 달 반품 몇 건이야?", "sco
 3. 각 데이터가 "알려진" 시각의 기준은 `asof.py` 맨 위 설명을 따른다. 설비 이벤트는 발생 시각이 아니라 **기록 시각** 기준이다.
 4. 과거 사례는 **원인 판정 승인 + 반품별 적용**이 모두 끝난 것만 쓴다.
 
-## 실행
+## 개발용 명령
 ```bash
 python3 -m pytest -q tests
 ```
