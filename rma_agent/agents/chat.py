@@ -27,7 +27,7 @@ from typing import Literal
 from pydantic import BaseModel
 
 from . import chat_agent, chat_rules, chat_tools, llm, ui_actions
-from .. import rag
+from .. import rag, privacy
 from ..domain_profile import get_profile
 from ..errors import InvalidInput
 from ..tools.names import josa
@@ -334,7 +334,7 @@ def _help_body(scope_type, cs):
 
 def _short(text, n=160):
     text = (text or "").strip()
-    return text if len(text) <= n else text[: n - 1] + "…"
+    return text if len(text) <= n else privacy.clip(text, n - 1) + "…"
 
 
 def _strip_for_cs(value):

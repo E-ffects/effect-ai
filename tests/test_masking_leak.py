@@ -108,7 +108,7 @@ def test_embedding_requests(monkeypatch, tmp_path):
     embedder = rag.Embedder(tmp_path / "cache.npz")
     monkeypatch.setattr(embedder, "_client", lambda: FakeClient())
     raw = "ICT에서 숏트 불량" + CONTACT
-    doc = rag.Doc("CASE:RMA-1", "CASE", "2026-01-01", f"숏트 반품 사례.\n고객 원문: {raw}", private=raw)
+    doc = rag.Doc("CASE:RMA-1", "CASE", "2026-01-01", f"숏트 반품 사례.\n고객 원문: {raw}")
     index = rag.RagIndex([doc], embedder)
     assert index.mode == "hybrid" and len(requests) == 1
     assert_clean(requests)
@@ -145,7 +145,41 @@ def test_pgvector_sync_requests(monkeypatch, tmp_path):
     embedder = rag.Embedder(tmp_path / "cache.npz")
     monkeypatch.setattr(embedder, "_client", lambda: FakeClient())
     raw = "ICT에서 숏트 불량" + CONTACT
-    doc = rag.Doc("CASE:RMA-1", "CASE", "2026-01-01", f"숏트 반품 사례.\n고객 원문: {raw}", private=raw)
+    doc = rag.Doc("CASE:RMA-1", "CASE", "2026-01-01", f"숏트 반품 사례.\n고객 원문: {raw}")
     assert rag._open_store([doc], embedder, "test") is stores[0]
     assert_clean(requests)
     assert privacy.embed_tag() in stores[0].model
+
+
+def test_chat_prompts_carry_no_personal_data(sent):
+    """Questions, history and screen context go through the same gate as the intake text."""
+    rma_agent.chat({"message": "이 건 원인 후보 알려줘." + CONTACT, "audience": "QUALITY", "scope": {"type": "GENERAL"},
+                    "history": [{"role": "user", "text": "연락처는" + CONTACT}], "context": {}})
+    assert_clean(sent)
+
+
+def test_query_embedding_is_masked(monkeypatch, tmp_path):
+    if all((privacy.model_dir() / n).exists() for n in privacy.MODEL_FILES):
+        monkeypatch.setenv("RMA_MASKING", "on")
+    privacy.clear_cache()
+    requests = []
+
+    class FakeClient:
+        def embed_query(self, text):
+            requests.append(text)
+            return [1.0, 0.0]
+    embedder = rag.Embedder(tmp_path / "cache.npz")
+    monkeypatch.setattr(embedder, "_client", lambda: FakeClient())
+    embedder.embed_query("숏트 사례" + CONTACT)
+    assert_clean(requests)
+
+
+def test_no_other_way_out():
+    """External model clients are built only where the gate is: a new one elsewhere would skip masking."""
+    root = privacy.ROOT
+    allowed = {"init_chat_model": "rma_agent/agents/llm.py", "OpenAIEmbeddings": "rma_agent/rag.py"}
+    for path in [*(root / "rma_agent").rglob("*.py"), *(root / "server").rglob("*.py")]:
+        text, name = path.read_text(), path.relative_to(root).as_posix()
+        for word, home in allowed.items():
+            assert word not in text or name == home, f"{word} in {name}"
+        assert "from openai" not in text and "import openai" not in text, name

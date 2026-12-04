@@ -94,12 +94,13 @@ def generate(task, instruction, facts, schema):
     else:
         model = _chat_model(model_name(), timeout, 0) if timeout else _chat_model(model_name())
     model = model.with_structured_output(schema)
-    prompt = f"{instruction}\n\n사실(JSON):\n{json.dumps(facts, ensure_ascii=False, indent=1)}"
-    # Customer text is masked where it enters the facts (privacy.mask_text); this net catches contact details and
-    # customer names that reached the prompt another way.
+    # The outbound gate: every string of the facts is masked, whatever field it came in (questions, history, past
+    # intake texts, notes typed by users). MaskingError means nothing is sent.
+    prompt = f"{instruction}\n\n사실(JSON):\n{json.dumps(privacy.mask_payload(facts), ensure_ascii=False, indent=1)}"
+    # Second check over the whole prompt (instruction and keys included)
     prompt, found = privacy.safety_net(prompt)
     if found:
-        log.warning("LLM %s: safety net masked %d spans outside the masked customer-text fields", task, found)
+        log.warning("LLM %s: safety net masked %d spans left after the payload masking", task, found)
     privacy.install_trace_filter()
     result = model.invoke([("system", system_prompt()), ("user", prompt)], config={"run_name": f"llm_{task}"})
     return result.model_dump() if isinstance(result, BaseModel) else result
@@ -185,6 +186,10 @@ def write(task, instruction, facts, schema, texts_of, outcome):
     token = _call_limit.set(limit or None)
     try:
         result = generate(task, instruction, facts, schema)
+    except privacy.MaskingError as exc:
+        log.error("LLM %s skipped, payload not masked: %s", task, exc)
+        outcome.failed = outcome.masking_failed = True
+        return None
     except Exception as exc:  # outage, timeout, bad output: keep the template
         log.warning("LLM %s failed: %s", task, exc)
         outcome.failed = True
