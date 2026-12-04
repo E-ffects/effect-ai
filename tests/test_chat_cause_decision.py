@@ -105,3 +105,51 @@ def test_template_answer_has_the_action_history_without_llm():
 def test_without_a_screen_date_the_lookup_stays_at_the_analysis_time(fake_llm):
     ask(QUESTION, decided("OL_ETCH_RESIDUE"), today=None)
     assert LATE_ACTION not in action_ids(fake_llm["데이터"]["대책 이력 조회"])
+
+
+# #57 (RMA-10619, 2026-12-04): "최근" ran the planner next to the screen's lookup. Its rma_info said "아직 원인 판정 전"
+# for an approved cause and its rows led the evidence, while the answer was written from the lookup's returns.
+@pytest.fixture
+def planning_llm(monkeypatch):
+    seen = {"plans": 0}
+
+    def fake(task, instruction, facts, schema):
+        if task == "chat_tool":
+            return {"tool": "customer"}
+        if task == "chat_plan":
+            seen["plans"] += 1
+            return {"calls": [{"tool": "rma_info", "rma_id": "RMA-08927"}], "more": False}
+        seen.update(facts)
+        return {"answer": "같은 증상 반품과 대책 이력입니다.", "in_scope": True}
+    monkeypatch.setattr(llm, "model_name", lambda: "fake:model")
+    monkeypatch.setattr(llm, "generate", fake)
+    return seen
+
+
+def test_screen_lookup_answer_runs_no_planner_and_its_returns_are_the_evidence(planning_llm):
+    out = ask(QUESTION, decided("OL_ETCH_RESIDUE"))
+    assert planning_llm["plans"] == 0 and "데이터 조회" not in planning_llm["데이터"]
+    assert out["intent"] == "LOOKUP_CUSTOMER"
+    assert not any("원인 판정 전" in (e.get("label") or "") for e in out["evidence"])
+    lookup = chat_module._lookup(QUESTION, "RMA-08927", decided("OL_ETCH_RESIDUE")["analysis"], None,
+                                 date.fromisoformat(TODAY))
+    shown = [e["rma_id"] for e in out["evidence"]]
+    assert shown[:len(lookup["evidence"])] == [e["rma_id"] for e in lookup["evidence"]]
+
+
+def test_count_question_still_plans_and_the_screen_rma_shows_the_approved_cause(planning_llm):
+    out = ask("이 고객사 최근 반품 몇 건이야?", decided("OL_ETCH_RESIDUE"))
+    assert planning_llm["plans"] == 1
+    info = [f for f in planning_llm["데이터"]["데이터 조회"] if f.get("RMA") == "RMA-08927"][0]
+    assert info["QA 판정 원인"] == "외층 에칭 잔동"
+    assert not any("원인 판정 전" in (e.get("label") or "") for e in out["evidence"])
+
+
+@pytest.mark.parametrize("status, approved", [("APPROVED", True), ("CONFIRMED", True), ("REJECTED", False)])
+def test_rma_info_uses_the_screen_cause_decision(status, approved):
+    from rma_agent.agents import chat_agent
+    out = chat_agent.rma_info("RMA-08927", get_runtime(), date.fromisoformat(TODAY), False,
+                              {"approval_status": status, "adopted_cause_code": "FOREIGN_MATERIAL"})
+    # the screen's approval wins over the ledger; a rejection adopts nothing and the ledger's QA cause stays
+    assert (out["facts"]["QA 판정 원인"] == "공정 이물 혼입") == approved
+    assert ("공정 이물 혼입" in out["evidence"][0]["label"]) == approved

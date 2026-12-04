@@ -110,6 +110,10 @@ def is_data_question(message):
         and not any(w in text for w in SCREEN_ONLY_FILTERS)
 
 
+# Words that ask for a count itself. On an RMA screen whose lookup (chat._lookup) already answered, only these still run
+# the planner: "최근 같은 증상 반품" ran both, and the answer and its evidence named different returns (#57, 2026-12-04)
+EXPLICIT_COUNT_WORDS = ("몇 건", "몇건", "건수", "몇 개", "몇개", "개수", "갯수", "통계", "비율", "순위", "추이", "가장 많", "제일 많",
+                        "how many")
 COUNT_WORDS = ("몇 건", "몇건", "건수", "가장 많", "제일 많", "많이 들어", "늘었", "줄었", "추이", "이번 달", "이번달", "지난달",
                "지난 달", "지난주", "이번 주", "최근 ", "통계", "비율", "top", "순위", "가장 큰 문제", "제일 큰 문제",
                "많은 편", "몇 곳", "how many", "returns", "most")
@@ -184,8 +188,15 @@ def _has_period(message):
         or any(w in message for w in ("요즘", "최근", "올해", "작년", "분기", "상반기", "하반기", "이번", "지난", "어제", "오늘"))
 
 
-def plan_and_run(message, history, screen, facts, audience, today, rt, deadline):
-    """Run the planner and its calls. Returns {"facts": [...], "evidence": [...], "tools": [...]} or None."""
+def names_other_rma(message, scope_id):
+    """The question names a return other than the screen's."""
+    return bool({f"RMA-{int(n):05d}" for n in RMA_ID.findall(message)} - {scope_id})
+
+
+def plan_and_run(message, history, screen, facts, audience, today, rt, deadline, decisions=None):
+    """Run the planner and its calls. Returns {"facts": [...], "evidence": [...], "tools": [...]} or None.
+    decisions: {rma_id: Spring cause_decision} the screen knows (the screen's RMA), used by rma_info."""
+    decisions = decisions or {}
     if llm.model_name() is None:
         return None
     cs = audience == "CS"
@@ -196,7 +207,7 @@ def plan_and_run(message, history, screen, facts, audience, today, rt, deadline)
     named = list(dict.fromkeys(f"RMA-{int(n):05d}" for n in RMA_ID.findall(message)))[:MAX_CALLS]
     looked_up = set(named)
     for rma_id in named:
-        out = rma_info(rma_id, rt, today, cs)
+        out = rma_info(rma_id, rt, today, cs, decisions.get(rma_id))
         results.append(out["facts"])
         evidence += out["evidence"]
         tools.append("rma_info")
@@ -249,7 +260,7 @@ def plan_and_run(message, history, screen, facts, audience, today, rt, deadline)
             if call.get("tool") == "rma_info":
                 looked_up.add(_rma_key(call.get("rma_id")))
             try:
-                out = run(call, rt, today, cs)
+                out = run(call, rt, today, cs, decisions)
             except Exception as exc:   # a bad argument or a DB error: that call is skipped, the answer goes on
                 log.info("chat tool %s skipped: %s", call.get("tool"), exc)
                 continue
@@ -302,16 +313,18 @@ def _match(name, table, field):
     return codes or set()
 
 
-def run(call, rt, today, cs):
+def run(call, rt, today, cs, decisions=None):
     tool = call.get("tool")
     if tool == "rma_info":
-        return rma_info(call.get("rma_id") or "", rt, today, cs)
+        return rma_info(call.get("rma_id") or "", rt, today, cs, (decisions or {}).get(_rma_key(call.get("rma_id"))))
     if tool == "returns_stats":
         return returns_stats(call, rt, today, cs)
     raise ValueError(tool)
 
 
-def rma_info(raw_id, rt, today, cs):
+def rma_info(raw_id, rt, today, cs, decision=None):
+    """decision: Spring's cause_decision for this return when the screen has it. A cause QA approved there is the QA
+    cause even before the ledger has it: the screen's RMA showed "원인 승인" and this said "아직 원인 판정 전" (#57)."""
     m = RMA_ID.search(raw_id)
     rma_id = f"RMA-{int(m.group(1)):05d}" if m else raw_id.strip().upper()
     store = rt.store(_end(today))
@@ -333,7 +346,14 @@ def rma_info(raw_id, rt, today, cs):
              "불량 수량": f"{claim.get('claimed_defect_qty')}개 / 투입 {claim.get('input_qty')}개"}
     if not cs:
         facts["Lot"] = claim.get("lot_id") or "모름"
-        if decided:
+        from .chat_tools import ADOPTED
+        if decision and decision.get("adopted_cause_code") and decision.get("approval_status") in ADOPTED:
+            code = decision["adopted_cause_code"]
+            facts["QA 판정 원인"] = causes.get(code, {}).get("cause_name", code)
+            when = decision.get("decided_at") or decision.get("approved_at") or ""
+            if when:
+                facts["판정일"] = str(when)[:10]
+        elif decided:
             d = decided[-1]
             facts["QA 판정 원인"] = causes.get(d["cause_code"], {}).get("cause_name", d["cause_code"])
             facts["판정일"] = d["decided_at"][:10]
