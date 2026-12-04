@@ -5,7 +5,7 @@ langchain>=1.0
 langchain-openai>=1.0
 python-dotenv>=1.0
 numpy>=1.26   # chat retrieval index (rma_agent/rag.py)
-onnxruntime>=1.18   # customer text masking model (rma_agent/privacy.py)
+onnxruntime==1.21.0   # customer text masking model (rma_agent/privacy.py). 1.32 lowers company-name recall 0.968 -> 0.949 (eval gate fails)
 tokenizers>=0.19
 pytest>=8
 psycopg[binary]>=3.2   # only when RMA_DATABASE_URL (PostgreSQL) is used

@@ -129,9 +129,9 @@ python -m pip install -r requirements-batch.txt   # scikit-learn. 학습할 때�
 
 | 작업 | 명령 | 하는 일 |
 |---|---|---|
-| 월간 재학습 | `python scripts/retrain.py --until 2026-12-01 --out-dir out/retrain` | 원인 재정렬·유사 사례 모델을 다시 학습하고, 직전 한 달 성능이 떨어지지 않을 때만 교체 후보(`REPLACE`)를 낸다. 적용은 담당자 승인 후 `--apply` |
-| 회귀 평가 관문 | `python scripts/eval_gate.py --db data/pcb_rma_v6.sqlite --out-dir out/gate` | 코드·모델 변경 전후 적중률을 기준값(`eval/baseline.json`)과 비교해 떨어지면 실패(종료 코드 2). 배포 전 GitHub Actions에서 돈다 |
-| 주간 분포 변화 | `python scripts/drift_report.py --week 2026-11-23 --out-dir out/drift` | 접수 증상·고객사·품번·AI 1순위 원인의 분포 변화(PSI) 보고서 |
+| 월간 재학습 | `python scripts/retrain.py --until 2026-12-01 --out-dir out/retrain` | 원인 재정렬·유사 사례 모델을 다시 학습하고, 직전 한 달 성능이 떨어지지 않을 때만 교체 후보(`REPLACE`)를 낸다. 적용은 담당자 승인 후 `--apply`. 이 명령의 결과: 원인·유사 사례 모두 `KEEP`(약 3분) |
+| 회귀 평가 관문 | `python scripts/eval_gate.py --db data/pcb_rma_v6.sqlite --out-dir out/gate` | 코드·모델 변경 전후 적중률을 기준값(`eval/baseline.json`)과 비교해 떨어지면 실패(종료 코드 2). 배포 전 GitHub Actions에서 돈다. 이 명령의 결과: 7개 지표 모두 통과, `PASS`(약 3분) |
+| 주간 분포 변화 | `python scripts/drift_report.py --week 2026-11-23 --out-dir out/drift` | 접수 증상·고객사·품번·AI 1순위 원인의 분포 변화(PSI) 보고서. 이 명령의 결과: `ALERT`(11/23 주 쇼트 반품 몰림. 기준값 의견은 `docs/mlops.md` T4, 약 2.5분) |
 | 사례·색인 새로고침 | 서버가 `RMA_REFRESH_CHECK_S`(기본 300초)마다 자동 실행 | 새로 승인된 원인 판정을 사례 저장소와 챗봇 색인에 반영 |
 | 챗봇 평가 | `python scripts/eval_chat.py --out results/chat_eval.md` | 챗봇 263문항 채점. **OpenAI 키 필요** |
 | 원인 정확도 평가 | `python -m rma_agent.evaluate -p B C --start 2026-10-01 --limit 300 --no-save` | 시간 순서대로 접수를 넣어 원인·공정·장비 적중률 계산(아래 「현재 결과」). `--limit`을 빼면 2,537건 전체 |
@@ -154,6 +154,7 @@ python -m pip install -r requirements-batch.txt   # scikit-learn. 학습할 때�
 | 응답에 경고 `LLM_UNAVAILABLE`, 상태 `PARTIAL` | LLM 키가 없거나 호출 실패. 문장만 템플릿이고 순위·근거는 그대로다 |
 | `/status`의 `masking`이 모델 없음 | 4번 `python -m rma_agent.privacy fetch`. LLM을 안 쓰면 무시해도 된다 |
 | 서버 401 | `RMA_AUTH=off`를 빠뜨림(로컬 실행 시) |
+| 평가 관문이 `pii_min_recall`에서 FAIL | `onnxruntime` 버전이 다름. `requirements.txt`의 고정 버전(1.21.0)을 쓴다. 1.32에서는 회사명 재현율이 0.968 → 0.949로 내려간다 |
 | `ModuleNotFoundError: sklearn` | 배치 작업은 `requirements-batch.txt`를 더 설치 |
 
 ### 11. 문서 안내
