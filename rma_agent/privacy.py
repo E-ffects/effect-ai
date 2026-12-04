@@ -150,7 +150,7 @@ LEGAL_FORM = re.compile(r"(?:주식회사|유한회사|\(주\)|\(유\)|㈜)\s?[�
 # Process and symptom words the NER has read as names (loaded from active domain profile).
 # Words of the master tables (symptoms, causes, processes, escapes) are added at first use (_domain_terms).
 DOMAIN_TERMS = _profile_domain_terms()
-JOSA = ("입니다", "으로", "에서", "에게", "까지", "부터", "이", "가", "은", "는", "을", "를", "의", "에", "도", "로", "와", "과", "만")
+JOSA = ("입니다", "이란", "란", "으로", "에서", "에게", "까지", "부터", "이", "가", "은", "는", "을", "를", "의", "에", "도", "로", "와", "과", "만")
 
 
 class MaskingError(RuntimeError):
@@ -183,24 +183,31 @@ _terms, _terms_lock = None, threading.Lock()
 
 
 def _domain_terms():
-    """DOMAIN_TERMS and the words of the master tables (never names). Static list only if the DB is not there."""
+    """System vocabulary, never names: DOMAIN_TERMS, the chat glossary and the words of the master tables (latin words
+    in lower case). Without the DB the master tables are left out."""
     global _terms
     with _terms_lock:
         if _terms is None:
+            from .agents.chat_rules import ALIASES, GLOSSARY
             words = set(DOMAIN_TERMS)
+            for text in (*GLOSSARY, *GLOSSARY.values(), *ALIASES):
+                words.update(_words(text))
             try:
                 from .agents.runtime import get_runtime
                 masters = get_runtime().masters
-                for table, fields in (("symptoms", ("minor_name", "major_name", "inclusion_rules", "exclusion_rules")),
-                                      ("causes", ("cause_name", "mechanism")), ("processes", ("process_name",)),
-                                      ("escapes", ("escape_name", "description"))):
+                for table in ("symptoms", "causes", "processes", "escapes"):
                     for row in masters[table].values():
-                        for f in fields:
-                            words.update(re.findall(r"[가-힣]+|[A-Za-z]+", row.get(f) or ""))
+                        for value in dict(row).values():
+                            if isinstance(value, str):
+                                words.update(_words(value))
             except Exception as exc:
                 log.warning("master words for masking not loaded, built-in list only: %s", exc)
-            _terms = frozenset(words)
+            _terms = frozenset(w.lower() for w in words)
         return _terms
+
+
+def _words(text):
+    return re.findall(r"[가-힣]+|[A-Za-z]+", text)
 
 
 def _core(word):
@@ -363,7 +370,10 @@ def _domain_word(span, text):
     words = text[s:e].split()
     terms = _domain_terms()
     # every word must be a domain word ("차동 임피던스가"); one unknown word (a name) keeps the span masked
-    return typ in ("PERSON", "ORG") and bool(words) and all(w in terms or _core(w) in terms for w in words)
+    def known(word):
+        parts = [p for p in re.split(r"[^가-힣A-Za-z]+", word) if p]       # "PSR 들뜸·박리", "e-test"
+        return bool(parts) and all(p.lower() in terms or _core(p).lower() in terms for p in parts)
+    return typ in ("PERSON", "ORG") and bool(words) and all(known(w) for w in words)
 
 
 def embed_tag():
