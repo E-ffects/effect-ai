@@ -842,6 +842,7 @@ def _answer(request):
         elif scope_type == "GENERAL" and not terms:
             template = "현재 질문과 직접 일치하는 사내 기준·사례가 검색되지 않았습니다. 구체적인 불량 유형이나 RMA 번호를 함께 알려주시면 더 정확히 안내해 드립니다."
         reply["warnings"] += rag_warnings
+    lookup = None
     if scope_type == "RMA" and not cs and not off_topic and (context.get("analysis") or {}).get("as_of"):
         lookup = _lookup(message, scope["id"], context["analysis"], intent, _today(request))
         if lookup:
@@ -866,15 +867,22 @@ def _answer(request):
     # Questions the screen's context does not answer (another return, counts over a period): the LLM picks DB lookups
     # (chat_agent). An off-topic-looking question gets them only when it names a return or asks for counts.
     data = None
-    if not terms and chat_agent.should_plan(message, scope_type, scope.get("id")) and \
+    # The screen's lookup answered and the question asks no count nor another return: no planner. Both ran for "최근 같은
+    # 증상 반품", the answer used one and the evidence showed the other's returns (#57, 2026-12-04)
+    answered = bool(lookup) and not chat_agent.names_other_rma(message, scope.get("id")) \
+        and not any(w in message.lower() for w in chat_agent.EXPLICIT_COUNT_WORDS)
+    screen_decisions = {scope["id"]: (context.get("analysis") or {}).get("cause_decision")} \
+        if scope_type == "RMA" and (context.get("analysis") or {}).get("cause_decision") else {}
+    if not answered and not terms and chat_agent.should_plan(message, scope_type, scope.get("id")) and \
             (not off_topic or chat_agent.RMA_ID.search(message) or any(w in message.lower() for w in chat_agent.COUNT_WORDS)):
         try:
             from .runtime import get_runtime
             data = chat_agent.plan_and_run(message, history, screen_label_of(scope_type, scope), facts, audience,
-                                           _today(request), get_runtime(), time.monotonic() + AGENT_SECOND_ROUND_S)
+                                           _today(request), get_runtime(), time.monotonic() + AGENT_SECOND_ROUND_S,
+                                           screen_decisions)
         except Exception as exc:   # no DB, a planner error: answer from the screen as before
             log.info("chat data lookup skipped: %s", exc)
-    if not data and data_question and not terms:
+    if not data and data_question and not terms and not answered:
         try:   # a count question always gets its count (the planner skipped some, 2026-12-03)
             from .runtime import get_runtime
             data = chat_agent.default_stats(message, audience, _today(request), get_runtime())
@@ -886,7 +894,10 @@ def _answer(request):
         known = {e["rma_id"] for e in data["evidence"]}
         # General screen: the lookups are the answer; search hits for "몇 건이야?" were unrelated standards shown as evidence
         others = [] if scope_type == "GENERAL" else [e for e in reply["evidence"] if e.get("rma_id") not in known]
-        reply["evidence"] = (data["evidence"] + others)[:EVIDENCE_LIMIT]
+        first = lookup["evidence"] if lookup else []   # the screen's lookup leads: the answer is written from it (#57)
+        seen = {e["rma_id"] for e in first}
+        reply["evidence"] = (first + [e for e in data["evidence"] if e.get("rma_id") not in seen]
+                             + [e for e in others if e.get("rma_id") not in seen])[:EVIDENCE_LIMIT]
         if not reply["intent"].startswith("LOOKUP_"):
             reply["intent"] = f"LOOKUP_{data['tools'][0].upper()}"
         found = chat_agent.template(data["facts"])
