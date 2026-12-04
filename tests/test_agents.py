@@ -227,6 +227,17 @@ def test_follow_up_reply_uses_category_and_korean_action_name():
     assert [t["agent"] for t in out["trace"]] == ["ORCHESTRATOR", "CS"]
 
 
+def test_follow_up_service_action_matches_first_analysis():
+    """2차 회신 초안의 처리방안·예상 일수는 화면의 처리방안(첫 분석 drafts.service_action)과 같다.
+    RMA-10599는 유사 사례 기준(대금 공제)과 같은 원인 기준(선별 지원·대금 공제)의 처리가 달라, 기준이 어긋나면 실패한다."""
+    from rma_agent import run_follow_up
+    rid = "RMA-10599"
+    first = run_analysis(rid)["result"]["drafts"]["service_action"]
+    follow = run_follow_up(rid, "OL_ETCH_RESIDUE")["result"]["service_action"]
+    assert first and follow
+    assert (follow["action_type"], follow["expected_days"]) == (first["action_type"], first["expected_days"])
+
+
 def test_re_review_loop_reranks_with_neighbouring_returns():
     """QA asks for a re-review; the manufacturing agent counts same-symptom returns on lots that shared each candidate's
     machine; the cause agent re-ranks. Only data known at as_of is used."""
