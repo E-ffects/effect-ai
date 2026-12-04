@@ -56,7 +56,7 @@ LLM을 쓸 때만 필요하다. 받으면 고객 원문의 이름·전화·이�
 ```bash
 python -m pytest -q tests
 ```
-- 결과: `345 passed, 10 skipped`. 건너뛴 10개는 이 환경에 없는 것이 필요한 테스트다: 4번 개인정보 모델(7개), 8번 배치 패키지 scikit-learn(1개), 이전 데이터 v5(1개), pgvector가 있는 PostgreSQL(1개). 4번과 8번 설치까지 하면 `353 passed, 2 skipped`(약 50초).
+- 결과: `357 passed, 11 skipped`. 건너뛴 11개는 이 환경에 없는 것이 필요한 테스트다: 4번 개인정보 모델(8개), 8번 배치 패키지 scikit-learn(1개), 이전 데이터 v5(1개), pgvector가 있는 PostgreSQL(1개). 4번과 8번 설치까지 하면 `366 passed, 2 skipped`(약 50초).
 - 테스트는 LLM을 부르지 않는다(`tests/conftest.py`가 `RMA_LLM=off`로 고정). 키가 없어도 통과한다.
 
 ### 6. 파이썬에서 바로 써 보기
@@ -154,7 +154,7 @@ python -m pip install -r requirements-batch.txt   # scikit-learn. 학습할 때�
 | 응답에 경고 `LLM_UNAVAILABLE`, 상태 `PARTIAL` | LLM 키가 없거나 호출 실패. 문장만 템플릿이고 순위·근거는 그대로다 |
 | `/status`의 `masking`이 모델 없음 | 4번 `python -m rma_agent.privacy fetch`. LLM을 안 쓰면 무시해도 된다 |
 | 서버 401 | `RMA_AUTH=off`를 빠뜨림(로컬 실행 시) |
-| 평가 관문이 `pii_min_recall`에서 FAIL | `onnxruntime` 버전이 다름. `requirements.txt`의 고정 버전(1.21.0)을 쓴다. 1.32에서는 회사명 재현율이 0.968 → 0.949로 내려간다 |
+| 마스킹 수치가 기록과 다름 | `onnxruntime` 버전에 따라 회사명 재현율이 조금 달라진다(1.21.0: 0.994, 1.32: 0.987). `requirements.txt`의 고정 버전(1.21.0)을 쓴다 |
 | `ModuleNotFoundError: sklearn` | 배치 작업은 `requirements-batch.txt`를 더 설치 |
 
 ### 11. 문서 안내
