@@ -581,8 +581,9 @@ def fu_orchestrator(state, rt, store, outcome):
 @_agent(2, "CS")
 def fu_cs(state, rt, store, outcome):
     claim = {**state["claim"]}
-    similar = cause_analysis.similar_case_items(rt.masters, store, claim)  # 같은 원인 사례가 모자랄 때의 대체
-    proposal = cs.service_action(store, claim, state["candidates"], similar, mode="cause")
+    # 처리방안은 첫 분석(cs_agent)과 같은 유사 사례 기준으로 만든다. 같은 as_of면 화면의 처리방안 카드와 처리·예상 일수가 같다
+    similar = cause_analysis.similar_case_items(rt.masters, store, claim)
+    proposal = cs.service_action(store, claim, state["candidates"], similar)
     template = cs.follow_up_draft(claim, state["cause"], proposal)
     before = outcome.n_used
     text = cs.follow_up_with_llm(template, claim, state["cause"], proposal, state["candidates"], outcome)
